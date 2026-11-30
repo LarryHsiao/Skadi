@@ -47,6 +47,31 @@ HOME="$TEST_HOME" "$HERE/skadi-state.sh" migrate default "$PROJECT" "$TEST_HOME/
 check "migration refuses a conflict" 2 "$?"
 check "conflict does not overwrite neutral state" "legacy value" "$(cat "$default_dir/jira_config.md")"
 
+# Routing falls back from the folder to the profile.
+at() { HOME="$TEST_HOME" "$HERE/skadi-state.sh" path "$1" "$PROJECT" "$2"; }
+shared="$TEST_HOME/.skadi/profiles/personal"
+folder="$(HOME="$TEST_HOME" "$HERE/skadi-state.sh" project-dir personal "$PROJECT")"
+
+for name in repo_routing.md forge_routing.md base_branch.md state_mapping.md; do
+  check "$name with neither file resolves to the shared one" "$shared/$name" "$(at personal "$name")"
+  mkdir -p "$shared" "$folder"
+  printf 'shared\n' > "$shared/$name"
+  check "$name with only a shared file resolves to it" "$shared/$name" "$(at personal "$name")"
+  printf 'folder\n' > "$folder/$name"
+  check "$name in the folder wins over the shared one" "$folder/$name" "$(at personal "$name")"
+done
+check "another profile does not see this profile's shared file" "$TEST_HOME/.skadi/profiles/work/repo_routing.md" "$(at work repo_routing.md)"
+check "other state files stay per folder" "$folder/working_hours.md" "$(at personal working_hours.md)"
+
+# A migrate must not plant a folder copy that hides the shared routing.
+printf 'old route\n' > "$legacy/repo_routing.md"
+rm -f "$default_dir/repo_routing.md" "$default_dir/jira_config.md"
+mkdir -p "$TEST_HOME/.skadi/profiles/default"
+printf 'shared\n' > "$TEST_HOME/.skadi/profiles/default/repo_routing.md"
+HOME="$TEST_HOME" "$HERE/skadi-state.sh" migrate default "$PROJECT" "$TEST_HOME/.claude" >/dev/null 2>&1
+check "migrate leaves a shared routing file unshadowed" absent "$([ -e "$default_dir/repo_routing.md" ] && echo present || echo absent)"
+check "migrate still copies the other files" present "$([ -e "$default_dir/jira_config.md" ] && echo present || echo absent)"
+
 echo ""
 echo "── $pass passed, $fail failed ──"
 [ "$fail" -eq 0 ]

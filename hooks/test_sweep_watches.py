@@ -180,6 +180,29 @@ class SweepWatches(unittest.TestCase):
 
         self.assertEqual(expected, self.run_hook()["tickets"][0]["missing"][0]["found_in"])
 
+    def test_a_shared_routing_file_serves_a_folder_with_none(self):
+        self.pipeline('jira PSG --filter "x"')
+        for name in ("repo_routing.md", "forge_routing.md"):
+            self.write(".skadi/profiles/personal/" + name, "- jira:PSG → x\n")
+        expected = []
+
+        self.assertEqual(expected, self.run_hook()["tickets"][0]["missing"])
+
+    def test_the_shared_file_is_where_a_missing_line_belongs(self):
+        self.pipeline('jira PSG --filter "x"')
+        expected = os.path.join(self.home, ".skadi", "profiles", "personal", "repo_routing.md")
+        written = self.run_hook()["tickets"][0]["missing"][0]["write_to"]
+
+        self.assertEqual(expected, os.path.normpath(written))
+
+    def test_another_profiles_shared_route_is_named(self):
+        self.pipeline('jira PSG --filter "x"')
+        self.write(".skadi/profiles/work/repo_routing.md", "- jira:PSG → x\n")
+        found = self.run_hook()["tickets"][0]["missing"][0]["found_in"]
+        expected = 1
+
+        self.assertEqual(expected, len(found))
+
     def test_a_running_sweep_is_marked(self):
         self.pipeline('jira PSG --filter "x"', 'jira OTHER --filter "x"')
         env = dict(self.env(), CLAUDE_CODE_SESSION_ID="aaaa1111")

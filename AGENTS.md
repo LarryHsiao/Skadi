@@ -32,8 +32,10 @@ both Claude Code and Codex. Never edit installed copies under `~/.claude*` or
 - Prefer authenticated connectors or MCP tools for private workspace data. If a
   required connector is unavailable, stop with setup instructions rather than
   silently substituting public web search.
-- Skadi workflow state lives under `~/.skadi/profiles/<profile>/projects/`, so
-  paired Claude and Codex profiles share routing without sharing chat history.
+- Skadi workflow state lives under `~/.skadi/profiles/<profile>/`, so paired
+  Claude and Codex profiles share routing without sharing chat history. Most files
+  are per folder (`projects/<folder>/`); the routing files are one per profile
+  unless a folder carries its own copy.
 
 ## Safety
 
