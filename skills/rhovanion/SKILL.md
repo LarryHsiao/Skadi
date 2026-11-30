@@ -72,8 +72,8 @@ gate flags are how you turn it off.
 ## The two memory files
 
 Both live under `~/.skadi/profiles/${SKADI_PROFILE:-default}/rhovanion/`: one list and
-one set of cursors per profile, the same from any folder. This is a deliberate
-exception to `skadi-state.sh`'s per-folder keying — a cursor keyed per folder would
+one set of cursors per profile, the same from any folder. Like the shared
+routing files, this departs from `skadi-state.sh`'s per-folder keying — a cursor keyed per folder would
 read as cold start from any other folder and re-ride every project.
 
 **Migration (one time).** If a file is absent at the profile path but present at the
@@ -81,12 +81,12 @@ old `~/.skadi/rhovanion/` path, read the old file and copy it to the profile pat
 From then on only the profile path is read and written. The old files are left in
 place.
 
-**Routing still resolves from the starting folder.** The inner skills read
+**Routing is shared per profile, with a folder override.** The inner skills read
 `repo_routing.md`, `forge_routing.md`, `state_mapping.md` and `base_branch.md` through
-`~/.claude/hooks/skadi-state.sh path "${SKADI_PROFILE:-default}" "$PWD" <file>`, which is
-keyed by the folder the session runs in. Start Rhovanion (and `/amon-sul rhovanion`)
-from the folder whose Skadi state holds the routing for every listed project. Step 1
-checks this before any probe.
+`~/.claude/hooks/skadi-state.sh path "${SKADI_PROFILE:-default}" "$PWD" <file>`. It
+returns the starting folder's own copy when one exists, else the profile's shared
+file. A folder's copy replaces the shared one whole. Step 1 checks the lines before
+any probe.
 
 ### `pipeline_projects.md` — the list, set once
 
@@ -155,8 +155,8 @@ migration note for the old path).
 `~/.claude/hooks/skadi-state.sh path "${SKADI_PROFILE:-default}" "$PWD" <file>`. For each
 line not already refused, check that each file has a line keyed `<tracker>:<project>`
 or `<tracker>:<project>:<tag>`. If either is missing, refuse the line with
-`error — no <file> entry for <tracker>:<project>; start Rhovanion from the folder that
-routes it`. It is neither probed nor dispatched, and its cursor is untouched.
+`error — no <file> entry for <tracker>:<project> in <path>`, naming the path just
+resolved. It is neither probed nor dispatched, and its cursor is untouched.
 
 ### 2. Probe and ride each river, in turn
 

@@ -45,6 +45,16 @@ state_dir() {
   printf '%s/.skadi/profiles/%s/projects/%s\n' "$HOME" "$profile" "$key"
 }
 
+# Routing is keyed by tracker, project or repo path, so one file per profile
+# serves every folder. A folder's own copy, when present, replaces it whole
+# (files are not merged); with neither, the shared path is the one to write.
+shared_when_absent() {
+  case "$1" in
+    repo_routing.md|forge_routing.md|base_branch.md|state_mapping.md) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 verb="${1:-}"
 case "$verb" in
   project-dir)
@@ -62,6 +72,9 @@ case "$verb" in
     [ -n "$file" ] || die "path: missing filename"
     dir="$(state_dir "$profile" "$project")"
     mkdir -p "$dir"
+    if shared_when_absent "$file" && [ ! -e "$dir/$file" ]; then
+      dir="$HOME/.skadi/profiles/$(slug_profile "$profile")"
+    fi
     printf '%s/%s\n' "$dir" "$file"
     ;;
 
@@ -89,6 +102,11 @@ case "$verb" in
       name="${file##*/}"
       case "$name" in MEMORY.md) continue ;; esac
       target="$destination/$name"
+      shared="$HOME/.skadi/profiles/$(slug_profile "$profile")/$name"
+      if [ ! -e "$target" ] && shared_when_absent "$name" && [ -e "$shared" ]; then
+        echo "kept shared: $name ($file not copied; $shared serves this folder)"
+        continue
+      fi
       if [ ! -e "$target" ]; then
         cp -p "$file" "$target"
         echo "migrated: $name"

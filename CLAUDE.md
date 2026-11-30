@@ -296,9 +296,11 @@ Skadi skills — Jira configuration, repository/forge routing, CI bindings,
 branch defaults, account maps, sweep cursors, and similar operational state —
 do not belong to Claude auto-memory. Resolve them with
 `~/.claude/hooks/skadi-state.sh path "${SKADI_PROFILE:-default}" "$PWD"
-<filename>`. The installer sets `SKADI_PROFILE` to `default`, `personal`, or
-`work` for the active config root. This
-rule takes precedence over older skill prose that calls one of these files
+<filename>`. State is per folder, except the routing files (`repo_routing.md`,
+`forge_routing.md`, `base_branch.md`, `state_mapping.md`): a folder with no copy
+of its own reads and writes the profile's shared one. The installer sets
+`SKADI_PROFILE` to `default`, `personal`, or `work` for the active config root.
+This rule takes precedence over older skill prose that calls one of these files
 "auto-memory". Paired Codex profiles read the same state directory; chat memory
 and general learned notes remain product-owned. On first use, run the helper's
 `migrate` verb against the paired Claude root; it copies only missing values and

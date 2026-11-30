@@ -68,7 +68,7 @@ def pipeline_list(profile, notes):
 
 
 def state_file(profile, folder, name):
-    """This folder's state path. A helper that cannot answer is an error, never
+    """The file this folder's sweeps read: its own copy, else the shared one. A helper that cannot answer is an error, never
     a quiet "route missing"."""
     bash = shutil.which("bash")
     if not bash:
@@ -98,7 +98,8 @@ def routes(path, tracker, project):
 
 def elsewhere(name, tracker, project):
     """Other places that route the project: Skadi state, then old Claude memory."""
-    candidates = glob.glob(home(".skadi", "profiles", "*", "projects", "*", name))
+    candidates = glob.glob(home(".skadi", "profiles", "*", name))
+    candidates += glob.glob(home(".skadi", "profiles", "*", "projects", "*", name))
     candidates += glob.glob(home(".claude*", "projects", "*", "memory", name))
     return sorted(p for p in candidates if readable_route(p, tracker, project))
 

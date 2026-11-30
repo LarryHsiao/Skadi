@@ -169,8 +169,14 @@ loop from sizing to "done". Recorded, they look like this:
 ## Machine-local state
 
 `~/.skadi/` holds runtime state that `install.sh` does not create and git does
-not track — sweep cursors, the handoff mailbox, per-project routing. Most of it
-regenerates on demand and costs nothing to lose.
+not track — sweep cursors, the handoff mailbox, routing. Most of it regenerates on
+demand and costs nothing to lose.
+
+Routing (`repo_routing.md`, `forge_routing.md`, `base_branch.md`,
+`state_mapping.md`) is one file per profile in `~/.skadi/profiles/<profile>/`,
+serving every folder; losing it means answering those prompts again. To override
+it for one folder, put a whole copy of the file in the directory
+`hooks/skadi-state.sh project-dir <profile> <folder>` prints.
 
 One file does not. **`~/.skadi/tone-external.md`** sets the register for every
 PR/MR and tracker comment and description Skadi writes; the *External posts*
