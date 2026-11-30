@@ -111,7 +111,7 @@ are fixed so the URLs never drift.
 | Handbook | `./handbook.sh` | rides the board | The chapters below |
 
 `/minuial` — the morning ritual — lights all of them in one call, then refreshes
-the board and computes the `/este` pulse.
+the board, prints the `/halbarad` brief, and computes the `/este` pulse.
 
 ### The handbook
 

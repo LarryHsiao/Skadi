@@ -1,10 +1,10 @@
 ---
 name: minuial
-description: Use when the user runs /minuial. The morning-start ritual — boots (or reuses) the standing Henneth window, serves the situation board, raises the Galadriel plan mirror when the project already has a plans folder, refreshes the board (tickets + metis growth), then computes the /este adherence pulse, printing all URLs. Read-only against your repos; the one call that lights every dashboard before the day's work begins.
+description: Use when the user runs /minuial. The morning-start ritual — boots (or reuses) the standing Henneth window, serves the situation board, raises the Galadriel plan mirror when the project already has a plans folder, refreshes the board (tickets + metis growth), runs the /halbarad brief (mail, Teams, Jira), then computes the /este adherence pulse, printing all URLs. Read-only against your repos; the one call that lights every dashboard before the day's work begins.
 purpose: The morning-start ritual that lights every dashboard — Henneth, board, plan mirror, adherence pulse.
 user_invocable: true
 stage: watch
-composes: henneth:dispatch, board:dispatch, galadriel:dispatch, este:dispatch
+composes: henneth:dispatch, board:dispatch, galadriel:dispatch, halbarad:dispatch, este:dispatch
 ---
 
 # Minuial — the Dawn-Twilight
@@ -60,6 +60,11 @@ A named app just carries the note it already would; report it in step 6 and let
 the human decide whether `~/.claude/hooks/board.sh stability-write` is worth
 running this morning (`skills/board/SKILL.md`, *The console-scrape fallback*).
 
+When the hook returns, run `/halbarad` through the Skill tool (the full brief,
+no argument), as `skills/board/SKILL.md` asks of every `/board refresh`; it is
+what fills the board's mail row. This is that same run, not a second one: run it
+once. A second run would find the cursors already moved.
+
 ### 5. Estë
 
 Invoke `/este` through the Skill tool. Computes the adherence pulse, appends the
@@ -70,17 +75,20 @@ booted in step 1.
 
 Print the URLs — Henneth's window, the Board's, and the Mirror's when step 3 ran
 — and let `/board refresh`'s and `/este`'s own output stand for what each pulled
-or computed. When step 3 was skipped, say so in one line rather than omitting it
-silently. Nothing further to report; nothing was forged or posted.
+or computed. The report carries step 4's `/halbarad` brief once, as its own skill
+renders it, silent sources footnoted; do not print it a second time. When step 3
+was skipped, say so in one line rather than omitting it silently. Nothing further
+to report; nothing was forged or posted.
 
 ## Notes
 
 - **Read-only against your repos.** Henneth boots a server, Board serves and
   refreshes from Jira/YouTrack and BigQuery, Estë reads transcripts, Galadriel
-  renders into `~/.claude/galadriel/`. Minuial opens no PR, posts no comment,
-  changes no ticket. The one write that could reach a project tree —
-  `/galadriel` seeding `docs/plans/example.md` where no plans folder stands — is
-  deliberately not taken here; step 3 skips instead.
+  renders into `~/.claude/galadriel/`, Halbarad reads Outlook, Teams and Jira and
+  writes only its own cursors, stored lists and the board's mail row. Minuial
+  opens no PR, posts no comment, changes no ticket. The one write that could
+  reach a project tree — `/galadriel` seeding `docs/plans/example.md` where no
+  plans folder stands — is deliberately not taken here; step 3 skips instead.
 - **No seated tickets is not an error.** If the board carries no ticket channels
   yet, `/board refresh`'s ticket loop is simply empty — the growth pull still
   runs. Seat one first with `/board add <KEY> [--active]` to have it on the
