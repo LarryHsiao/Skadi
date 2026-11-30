@@ -280,6 +280,53 @@
         background: var(--line);
         flex: 1;
       }
+      .swgrid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+        gap: 0.5rem;
+      }
+      .swt {
+        min-width: 0;
+        border: 1px solid var(--line);
+        border-left: 5px solid var(--line);
+        border-radius: 6px;
+        background: var(--panel);
+        padding: 0.5rem 0.6rem;
+        font-size: 0.8rem;
+      }
+      .swt.run { border-left-color: var(--blue); }
+      .swt.wait { border-left-color: var(--accent); }
+      .swt.stir { border-left-color: var(--green); }
+      .swt.err,
+      .swt.lost { border-left-color: var(--red); }
+      .swt.run .pill { background: var(--blue); }
+      .swt.wait .pill { background: var(--accent); }
+      .swt.stir .pill { background: var(--green); }
+      .swt.quiet .pill { background: var(--line); color: var(--ink); }
+      .swt.err .pill,
+      .swt.lost .pill { background: var(--red); }
+      .swhead {
+        display: flex;
+        gap: 0.4rem;
+        align-items: baseline;
+      }
+      .swscope,
+      .swline {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .swscope { flex: 1; min-width: 0; }
+      .swline { margin-top: 0.25rem; }
+      .swmeta {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0.5rem;
+        margin-top: 0.3rem;
+        font: 0.66rem ui-monospace, Menlo, monospace;
+        opacity: 0.7;
+      }
       .sweeprows,
       .attnrows {
         display: flex;
@@ -622,6 +669,7 @@
         <div class="strip" id="strip"></div>
       </div>
       <div class="attentionband" id="attention"></div>
+      <div class="sweepband" id="sweepruns"></div>
       <div class="ciband" id="ci"></div>
       <div class="bento" id="bento">
         <div class="empty">
@@ -651,8 +699,8 @@
 
       const esc = (s) =>
         String(s ?? "").replace(
-          /[&<>]/g,
-          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c],
+          /[&<>"]/g,
+          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
         );
 
       async function poll() {
@@ -672,6 +720,8 @@
             lastSig = sig;
             render();
           }
+          // LOST and the ages come from the clock, not from a changed file.
+          renderSweepRuns(channels.filter((c) => c.channel === "sweeprun"));
           mark(true);
         } catch (e) {
           mark(false);
@@ -739,6 +789,7 @@
         const cost = channels.find((c) => c.channel === "cost");
         renderStrip(tickets, growth, sweeps, pulse, stabilityChannels);
         renderAttention(attention);
+        renderSweepRuns(channels.filter((c) => c.channel === "sweeprun"));
         renderCi(channels.find((c) => c.channel === "ci"));
         renderBody(tickets);
         renderNarya(channels.find((c) => c.channel === "narya"));
@@ -978,6 +1029,70 @@
       }</div></div>`
         : ""
     }`;
+      }
+
+      // One tile per sweep run (sweep-run.py). The limits mirror the hook's:
+      // a run silent past them has lost its lock, so it reads LOST here too.
+      function sweepRunState(r, nowS) {
+        const SILENCE_LIMIT_S = 1800;
+        const WAITING_LIMIT_S = 86400;
+        if (r.state === "running" || r.state === "waiting") {
+          const limit = r.state === "waiting" ? WAITING_LIMIT_S : SILENCE_LIMIT_S;
+          if (nowS - r.updated > limit) return ["lost", "LOST"];
+          return r.state === "waiting" ? ["wait", "WAITING YOU"] : ["run", "RUNNING"];
+        }
+        if (r.state === "lost") return ["lost", "LOST"];
+        const done = {
+          stirred: ["stir", "STIRRED"],
+          quiet: ["quiet", "QUIET"],
+          error: ["err", "ERROR"],
+        };
+        return done[r.verdict] || ["quiet", "DONE"];
+      }
+
+      function sweepAge(seconds) {
+        const s = Math.max(0, Math.floor(seconds));
+        if (s < 60) return s + "s";
+        if (s < 3600) return Math.floor(s / 60) + "m";
+        return Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m";
+      }
+
+      function sweepRunTile(r, nowS) {
+        const [cls, label] = sweepRunState(r, nowS);
+        const open = cls === "run" || cls === "wait";
+        const path = (r.frames || []).map((f) => f.name).join(" › ");
+        const dry = r.dry_run && !/dry.run/i.test(r.detail || "") ? "dry run" : "";
+        const line = [r.detail, path !== r.name ? path : "", dry]
+          .filter(Boolean)
+          .join(" · ");
+        const age = open
+          ? (cls === "wait"
+            ? "waiting " + sweepAge(nowS - r.updated)
+            : "running " + sweepAge(nowS - r.started) + " · beat " + sweepAge(nowS - r.updated) + " ago")
+          : "ended " + sweepAge(nowS - r.updated) + " ago";
+        return `<div class="swt ${cls}">
+      <div class="swhead"><b>${esc(r.name)}</b><span class="swscope" title="${esc(r.scope)}">${esc(r.scope)}</span><span class="pill">${label}</span></div>
+      <div class="swline" title="${esc(line)}">${esc(line) || "—"}</div>
+      <div class="swmeta"><span>${age}</span><span>#${esc(String(r.session).slice(0, 4))}</span></div></div>`;
+      }
+
+      function sweepRunsHtml(runs, nowS) {
+        const DONE_KEPT_S = 86400;
+        const ABANDONED_AFTER_S = 2 * 86400;
+        const shown = runs
+          .filter((r) => {
+            const open = r.state === "running" || r.state === "waiting";
+            return nowS - r.updated <= (open ? ABANDONED_AFTER_S : DONE_KEPT_S);
+          })
+          .sort((a, b) => b.started - a.started);
+        const body = shown.length
+          ? `<div class="swgrid">${shown.map((r) => sweepRunTile(r, nowS)).join("")}</div>`
+          : `<div class="muted">No sweeps in the last 24h.</div>`;
+        return `<div class="banddiv">sweeps</div>${body}`;
+      }
+
+      function renderSweepRuns(runs) {
+        document.getElementById("sweepruns").innerHTML = sweepRunsHtml(runs, Date.now() / 1000);
       }
 
       function renderSweeps(sweeps) {

@@ -48,6 +48,19 @@ Per-ticket dispatch invokes `/celebrimbor` via the Skill tool; the forge hook (`
 
 ## Workflow
 
+### 0. Board and lock
+
+Once the arguments are resolved, report this run per `docs/workflow/sweep-board.md`:
+
+```bash
+~/.claude/hooks/sweep-run.py start aule --scope "<tracker>/<project>" --lock "tickets:<tracker>:<project>"
+```
+
+Add `--dry-run` to that `start` command when this sweep was passed `--dry-run`; `end` takes no such flag.
+
+Every way out afterwards runs `~/.claude/hooks/sweep-run.py end aule --verdict <stirred|quiet|error> --detail "<line>"`.
+On exit 3 stop as that document says for a held key.
+
 ### 1. Pre-flight
 
 a. **Tracker dispatch.** Apply the council hybrid dispatch (see `skills/council/SKILL.md`) to bind `<list-hook>` and `<fetch-hook>` for the chosen tracker.

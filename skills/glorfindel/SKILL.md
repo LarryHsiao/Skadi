@@ -81,6 +81,19 @@ Save the answer to `state_mapping.md`, then proceed. Future sweeps consult the f
 
 ## Workflow
 
+### 0. Board and lock
+
+Once the arguments are resolved, report this run per `docs/workflow/sweep-board.md`:
+
+```bash
+~/.claude/hooks/sweep-run.py start glorfindel --scope "<tracker>/<project>" --lock "tickets:<tracker>:<project>"
+```
+
+Add `--dry-run` to that `start` command when this sweep was passed `--dry-run`; `end` takes no such flag.
+
+Every way out afterwards runs `~/.claude/hooks/sweep-run.py end glorfindel --verdict <stirred|quiet|error> --detail "<line>"`.
+On exit 3 stop as that document says for a held key.
+
 ### 1. Pre-flight checks
 
 **a. Resolve the repo path and acquire a workspace.** Same rule as `/council` — see the council skill's "Working-directory contract" section, including its single-repo / multi-repo split. The acquire strategy follows which kind the project is:
