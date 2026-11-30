@@ -38,7 +38,9 @@ check "native patch field is adapted" patch-field.txt "$(printf '%s' "$patch_out
 
 inside="$(jq -n --arg cwd "$TMP/repo" '{cwd:$cwd,tool_name:"apply_patch",tool_input:{command:"*** Begin Patch\n*** Add File: inside.txt\n+x\n*** End Patch"}}')"
 inside_output="$(printf '%s' "$inside" | HOME=/private/tmp CODEX_HOME=/private/tmp/.codex "$HERE/codex-hook-adapter.sh" "$HERE/dir-guard.sh")"
-check "inside patch is allowed" allow "$(printf '%s' "$inside_output" | jq -r '.hookSpecificOutput.permissionDecision // "allow"')"
+inside_status=$?
+# dir-guard says nothing when it allows; a crash is silent too, so the status counts.
+check "inside patch is allowed" "status=0 output=" "status=$inside_status output=$inside_output"
 
 outside="$(jq -n --arg cwd "$TMP/repo" '{cwd:$cwd,tool_name:"apply_patch",tool_input:{command:"*** Begin Patch\n*** Add File: /Users/skadi-outside/no.txt\n+x\n*** End Patch"}}')"
 outside_output="$(printf '%s' "$outside" | HOME=/private/tmp CODEX_HOME=/private/tmp/.codex "$HERE/codex-hook-adapter.sh" "$HERE/dir-guard.sh")"
