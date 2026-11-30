@@ -56,6 +56,7 @@ SKILL_GROUPS = {
     "rhovanion": "Forge & Mend",
     "working": "Forge & Mend",
     "amon-sul": "Forge & Mend",
+    "nardol": "Forge & Mend",
     "mithrandir": "Review & Gate",
     "nazgul": "Review & Gate",
     "argonath": "Review & Gate",

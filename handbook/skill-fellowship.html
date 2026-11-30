@@ -277,6 +277,7 @@
 graph LR
     subgraph VIGIL["⟳ VIGIL — timers that ride a sweep · 巡守 — 按時驅動掃描"]
       direction TB
+      NARDOL["/nardol"]
       AMONSUL["/amon-sul"]
       MORIA["/moria"]
       DURIN["/durin"]
@@ -413,6 +414,7 @@ graph LR
     PREFLIGHT --> NAZGUL
     PREFLIGHT --> PALANTIR
     REMEMBER --> HANDOFF
+    NARDOL -.-> AMONSUL
     BELEG -.-> AMONDIN
     HALBARAD -.-> TRIAGE
     HALBARAD -.-> VOR
@@ -432,7 +434,7 @@ graph LR
     classDef isolate stroke-dasharray:4 3,stroke:#9a3b2e;
     class EARENDIL,FINDEGIL,FOCUS,IMLADRIS,ITHILDIN,JIRA,PENGOLODH,PUBLISHFLUTTER,PUBLISHMACOS,RESET,SCRIBE,SHADOWFAX,WORKING isolate;
 
-    linkStyle 55,56,57,58 stroke:#9a3b2e,stroke-width:2px;
+    linkStyle 56,57,58,59 stroke:#9a3b2e,stroke-width:2px;
 </pre>
 <!-- fellowship:end -->
       </div>
