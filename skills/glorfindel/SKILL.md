@@ -26,9 +26,9 @@ Glorfindel rode out from Rivendell to seek the Ringbearer, and visited each road
 | `<tracker>` | yes | `youtrack` (alias `yt`) or `jira` |
 | `<project>` | yes | Project shortName / key (e.g. `MET`, `PSG`) |
 | `--filter <filter>` | no | Tracker-aware extra scope (see below) |
-| `--dry-run` | no | List what would happen; never post |
-| `--confirm` | no | Ask before each post (default off) |
-| `--auto` | no | Proceed unattended on Jira — skip the post-safety prompt (step 1b). The flag is the deliberate "I accept unattended Jira posting", symmetric with `/aule --auto`. No-op on YouTrack (no such gate). |
+| `--dry-run` | no | List what would happen; make no tracker write |
+| `--confirm` | no | Ask before each ticket's tracker writes (default off) |
+| `--auto` | no | Proceed unattended on Jira — skip the post-safety prompt (step 1b). The flag is the deliberate "I accept unattended Jira posting", symmetric with `/aule --auto`. On YouTrack it skips no gate. On both trackers `--auto` also means no human is present: Glorfindel never calls AskUserQuestion (see each prompt's **Under `--auto`** line). Refuse `--auto` combined with `--confirm` (*"--auto contradicts --confirm — pick one intent."*), as `/aule` does. |
 
 **Filter is required.** Glorfindel will not sweep without one — sweeping a whole project is too broad to be useful and too costly to be safe. The skill enforces this; the list hooks enforce it too.
 
@@ -38,22 +38,26 @@ Glorfindel rode out from Rivendell to seek the Ringbearer, and visited each road
   - Saved-query ID (digits-hyphen-digits, e.g. `--filter 11-0`) — looks the saved query up at `/api/savedQueries/<id>`, uses its `query` text. Symmetric with Jira's saved-filter shortcut.
   - Raw query fragment (e.g. `--filter "state:Open assignee:me"`, or `--filter "#Unresolved"`) — ANDed with the project clause.
 - **Jira:**
-  - Saved filter ID (all-digit, e.g. `--filter 10363`) — JQL becomes `filter = 10363`.
+  - Saved filter ID (all-digit, e.g. `--filter 10363`) — JQL becomes `project = <KEY> AND filter = 10363`, so a filter that spans projects still yields only this project's tickets.
   - Raw JQL fragment (e.g. `--filter "assignee = currentUser()"`) — ANDed with the project.
 
 **Filter resolution order** (when `--filter` is *not* given on the command line):
 
-1. **Per-project memory** — read `default_filters.md` from the project memory directory. Look up `<tracker>:<project>` (e.g. `jira:PSG`). If found, pass that value to the list hook as if the user had typed `--filter <value>`.
-2. **Stop with an error.** No hardcoded fallback. Tell the user: *"No filter specified and no entry for `<tracker>:<project>` in `default_filters.md`. Pass `--filter <value>` or seed the memory file."*
+1. **Skadi state** — read `default_filters.md` at the path `~/.claude/hooks/skadi-state.sh path "${SKADI_PROFILE:-default}" "$PWD" default_filters.md` prints. Look up `<tracker>:<project>` (e.g. `jira:PSG`). If found, pass that value to the list hook as if the user had typed `--filter <value>`.
+2. **Stop with an error.** No hardcoded fallback. Tell the user: *"No filter specified and no entry for `<tracker>:<project>` in `default_filters.md`. Pass `--filter <value>` or seed that file."*
+
+`repo_routing.md` and `state_mapping.md` below resolve the same way: `~/.claude/hooks/skadi-state.sh path "${SKADI_PROFILE:-default}" "$PWD" <file>`. Read and save each at the printed path.
 
 An explicit `--filter <value>` always wins.
 
 ## Tracker routing
 
-| Tracker | List hook | Council fetch | Council comment | State transition |
-|---|---|---|---|---|
-| `youtrack` / `yt` | `~/.claude/hooks/glorfindel-youtrack-list.sh` | `~/.claude/hooks/council-youtrack-fetch.sh` | `~/.claude/hooks/council-youtrack-comment.sh` | `~/.claude/hooks/youtrack-state.sh` |
-| `jira` | `~/.claude/hooks/glorfindel-jira-list.sh` | `~/.claude/hooks/council-jira-fetch.sh` | `~/.claude/hooks/council-jira-comment.sh` | `~/.claude/hooks/jira-state.sh` |
+| Tracker | List hook | Council fetch | Council comment | Comment edit | Attach | State transition |
+|---|---|---|---|---|---|---|
+| `youtrack` / `yt` | `~/.claude/hooks/glorfindel-youtrack-list.sh` | `~/.claude/hooks/council-youtrack-fetch.sh` | `~/.claude/hooks/council-youtrack-comment.sh` | `~/.claude/hooks/youtrack-comment-edit.sh` | `~/.claude/hooks/youtrack-attach.sh` | `~/.claude/hooks/youtrack-state.sh` |
+| `jira` | `~/.claude/hooks/glorfindel-jira-list.sh` | `~/.claude/hooks/council-jira-fetch.sh` | `~/.claude/hooks/council-jira-comment.sh` | `~/.claude/hooks/jira-comment-edit.sh` | `~/.claude/hooks/jira-attach.sh` | `~/.claude/hooks/jira-state.sh` |
+
+Every hook after the fetch column writes to the tracker. All of them sit behind the **Posting gate** in step 3.
 
 ## State mapping
 
@@ -73,23 +77,25 @@ YouTrack values are state names (the State field's value, e.g. `To Do`). Jira va
 
 Save the answer to `state_mapping.md`, then proceed. Future sweeps consult the file silently.
 
+**Under `--auto`**, do not ask and do not save. Skip the transition and append `; state unmapped — missing forth= in state_mapping.md; run once attended to seed it` to the ticket's Detail. The action stays `forth`.
+
 ## Workflow
 
 ### 1. Pre-flight checks
 
 **a. Resolve the repo path and acquire a workspace.** Same rule as `/council` — see the council skill's "Working-directory contract" section, including its single-repo / multi-repo split. The acquire strategy follows which kind the project is:
 
-- **Single-repo project (bare key).** Resolution happens **once for the whole sweep**. Look up `<tracker>:<project>` in `repo_routing.md`; if absent, ask once, save, proceed. If the resolved value is a real path (not `(no repo)`), acquire **one** isolated workspace for the entire ride via the shared helper:
+- **Single-repo project (bare key).** Resolution happens **once for the whole sweep**. Look up `<tracker>:<project>` in `repo_routing.md`; if absent, ask once, save, proceed. **Under `--auto`**, do not ask and do not save: treat the value as `(no repo)` and print `repo unmapped — missing <tracker>:<project> in repo_routing.md; run once attended to seed it; drafting from ticket text` above the report table. If the resolved value is a real path (not `(no repo)`), acquire **one** isolated workspace for the entire ride, **lazily**: do not acquire here. Acquire it at the first enrolled ticket in step 3 that dispatches Erestor, via the shared helper:
 
   ```bash
   ~/.claude/hooks/skadi-worktree.sh acquire <source-repo>
   ```
 
-  Every ticket in the sweep hands the same workspace path to its Erestor subagent — one acquire per sweep, not per ticket, since worktree setup carries a non-trivial cost and Glorfindel may visit dozens of tickets. If the resolved value is `(no repo)`, skip the acquire — Erestor drafts from ticket text alone on every ticket.
+  Cache the path. Every later ticket in the sweep hands the same workspace path to its Erestor subagent — one acquire per sweep, not per ticket, since worktree setup carries a non-trivial cost and Glorfindel may visit dozens of tickets. A sweep where no ticket dispatches Erestor (every ticket `untouched`, `quiet`, or at rest, or a stop before step 3) acquires nothing. If the resolved value is `(no repo)`, skip the acquire — Erestor drafts from ticket text alone on every ticket.
 
 - **Multi-repo project (sub-keyed).** The repo depends on each ticket's summary tag, so resolution is **per ticket**, deferred into the sweep loop. For each ticket, derive its layer tag and resolve `<tracker>:<project>:<tag>` per the council contract. Acquire that repo's workspace lazily, **caching by source-repo path** so each distinct tree is acquired at most once per sweep — a sweep touching ten `[APP]` and three `[WEB]` tickets acquires two workspaces, not thirteen. A ticket whose summary bears no matching sub-key resolves to `(no repo)` — its Erestor drafts from ticket text alone.
 
-All workspaces acquired — the one sweep-wide tree, or the several cached multi-repo trees — are released in step 4 (after the aggregate report) on the success path.
+All workspaces acquired — the one sweep-wide tree, or the several cached multi-repo trees — are released at the end of step 4. That release runs on **every** exit path: after the report, and also before any early stop once a workspace is held. Nothing is held before step 3, so the stops in steps 1b and 2 have nothing to release.
 
 **b. Jira post-safety warning.** If `<tracker>` is `jira` and none of `--auto`, `--dry-run`, or `--confirm` is set: warn the user via AskUserQuestion that Glorfindel is about to sweep Jira and may post automatically to many real tickets. Offer three options:
 - Proceed unattended (risky on Jira).
@@ -100,7 +106,7 @@ If the user picks "proceed unattended" explicitly, continue. Otherwise stop and 
 
 ### 2. List the open tickets
 
-Resolve the filter argument per the **Filter resolution order** above (explicit `--filter` > `default_filters.md` > hook default). Then invoke the chosen list hook:
+Resolve the filter argument per the **Filter resolution order** above (explicit `--filter` > `default_filters.md` > stop with an error). Then invoke the chosen list hook:
 
 ```bash
 <list-hook> <PROJECT> [<FILTER>]
@@ -109,14 +115,19 @@ Resolve the filter argument per the **Filter resolution order** above (explicit 
 The hook output takes one of three shapes:
 
 - **Flat array** `[{id, summary}, ...]` — the normal case. Iterate it.
-- **Wrapped truncation object** `{"tickets": [...], "truncated": true, "cap": 1000}` — emitted when the hook hit its safety cap (1000 tickets in 20 pages of 50). Tell the user the cap fired (*"The road runs longer than the eye can see — N tickets returned, more remain"*) and ask whether to proceed with the truncated list or to narrow the filter and re-run. On "proceed", iterate `.tickets`.
+- **Wrapped truncation object** `{"tickets": [...], "truncated": true, "cap": 1000}` — emitted when the hook hit its safety cap (1000 tickets in 20 pages of 50). Tell the user the cap fired (*"The road runs longer than the eye can see — N tickets returned, more remain"*) and ask whether to proceed with the truncated list or to narrow the filter and re-run. On "proceed", iterate `.tickets`. **Under `--auto`**, do not ask: iterate `.tickets` and print `truncated at <cap> tickets — narrow the filter` above the report table.
 - **Error object** `{"error": "...", "response": "..."}` — surface and stop.
 
 If the iterable list is empty, tell the user *"The road lies empty — no tickets matching the scope."* and stop.
 
 ### 3. For each ticket — run the council
 
-Iterate the list (newest-first as the hook returns it). For each ticket, follow the **council workflow** (see `skills/council/SKILL.md` steps 1 through 6) with three glorfindel-specific shifts:
+Iterate the list (newest-first as the hook returns it). For each ticket, follow the **council workflow** for its tracker:
+
+- **YouTrack:** follow council's *YouTrack modify-only path* section (`skills/council/SKILL.md`), not its steps 1–7. Council there keeps one living `[PLAN]` comment, edited in place, and takes its action from `~/.claude/hooks/skeleton-rung.py`. Loop-safety comes from the decider returning `await_plan` (nothing new since the last edit). Enrollment is the decider's too: a planless ticket with no `[MELLON]`/`[FRIEND]` summons yields `await_start`, which Glorfindel records as `untouched` and does **not** draft on (a direct `/council` call is the summons; a sweep is not). Map the decider's action to a report action with the **YouTrack action mapping** in step 4.
+- **Jira:** follow council steps 1 through 6 (`skills/council/SKILL.md`), with its thread parser and `[COUNSEL vN]` marker.
+
+These glorfindel-specific shifts apply on both trackers, except the engagement gate, which is Jira's only:
 
 - **Engagement gate.** A ticket is enrolled in the sweep iff *one* of these holds:
   - The thread already contains any `[COUNSEL v…]` / `[PLAN v…]` (alias) or `[PARLEY]` / `[AGENT-ASK]` (alias) — already in the council, OR
@@ -124,26 +135,26 @@ Iterate the list (newest-first as the hook returns it). For each ticket, follow 
 
   Tickets with neither gate satisfied are *untouched* — the sweep does not draft on them, even though they are open. Record action `untouched` with detail "no `[MELLON]` summons yet" and move on. This keeps `/glorfindel` from flooding a fresh project with `[COUNSEL v1]`s on its first run; Elrond enrolls each ticket explicitly. The gate applies only to `/glorfindel` — direct `/council MET-2` is itself the summons and runs without `[MELLON]`.
 
-  **This skill-level gate governs the Jira path only.** On YouTrack, `skeleton-rung.py`'s decider owns enrollment in its own right — a planless, un-summoned ticket yields `await_start`, which this step records as `untouched` the same way, but the check itself lives in the decider, not here (see Rules, below).
+  **This skill-level gate governs the Jira path only.** On YouTrack the decider applies it (see the YouTrack bullet above).
 
 - **Loop-safe is mandatory.** Once a ticket is past the engagement gate, skip silently any whose state classifies as "no fresh counsel". Do not draft, do not post — they are at rest. Record action `quiet` and move on.
-- **Posting gate** — applies any time the per-ticket flow would invoke the comment hook:
-  - If `--dry-run` is on: do *not* invoke the comment hook. Record what *would* have been posted (token, body length).
-  - If `--confirm` is on: ask the user via AskUserQuestion (one ticket per question, with the proposed token and a 2-line excerpt). On rejection: skip the post; record `skipped`. On approval: post.
-  - Otherwise: post.
+- **Posting gate** — applies to **every tracker write** the per-ticket flow makes: the comment hook, the comment-edit hook (in-place redraft, watermark advance), the attach hook (diagram upload), the `[VINYA]` and `[ENWINA]` notice appends, and the state transition on `forth`. Rendering the diagram locally (HTML, screenshot, Henneth mirror) is not a write and runs under every mode.
+  - If `--dry-run` is on: invoke **none** of those hooks. Record what *would* have been written (token, body length, and whether an attach, an edit, a notice, or a transition would have run).
+  - If `--confirm` is on: before the ticket's **first** write, ask the user via AskUserQuestion — one ticket per question, naming every write the ticket would make (attach, post or edit with the proposed token and a 2-line excerpt, notice appends, state transition with its target). On rejection: make none of them; record `skipped`. On approval: make them all.
+  - Otherwise: make the writes.
 
-Erestor's draft is per-ticket — each ticket gets its own subagent dispatch with its own thread context. Every dispatch reuses the workspace resolved for this ticket per step 1a — the single sweep-wide tree for a single-repo project, or the ticket's cached layer-tagged tree for a multi-repo one; the workspace is detached, read-only from Erestor's vantage, and shared across every ticket that resolves to the same tree.
+Erestor's draft is per-ticket — each ticket gets its own subagent dispatch with its own thread context. Before the dispatch, acquire the ticket's workspace if the cache does not hold it yet (step 1a). Every dispatch reuses the workspace resolved for this ticket per step 1a — the single sweep-wide tree for a single-repo project, or the ticket's cached layer-tagged tree for a multi-repo one; the workspace is detached, read-only from Erestor's vantage, and shared across every ticket that resolves to the same tree.
 
 If a hook fails mid-sweep (auth, network, server error), record the ticket as `error` with the message and continue with the rest. Do not let one ticket's failure halt the sweep.
 
-- **State transition on `forth`** — when the per-ticket action settles to `forth`, look up the project's `forth` value in `state_mapping.md`. Bootstrap if missing (see "State mapping"). If the value is empty or `--dry-run` is on, do not transition; otherwise invoke the state hook:
+- **State transition on `forth`** — when the per-ticket action settles to `forth`, look up the project's `forth` value in `state_mapping.md`. Bootstrap if missing (see "State mapping"). If the value is empty or `--dry-run` is on, do not transition. Under `--confirm`, the transition is part of the ticket's Posting-gate question; on rejection do not transition and record `skipped`. Otherwise invoke the state hook:
 
   ```bash
   <state-hook> <ticket-id> <forth-value>
   ```
 
   Append the hook's outcome to the ticket's `Detail` cell:
-  - `transitioned: ...` → suffix becomes `; state <from>->\<to\>`.
+  - `transitioned: ...` → suffix becomes `; state <from>-><to>`, taken from the hook's `state=<from>-><to>` (YouTrack) or `status=<from>-><to>` (Jira) field.
   - `noop: ...` → suffix becomes `; state already <state>`.
   - JSON error → suffix becomes `; state error: <message>` (the action stays `forth`; the comment / verdict was untouched).
 
@@ -180,9 +191,29 @@ Action vocabulary:
 | `skipped` | User declined the `--confirm` prompt for this ticket. |
 | `error` | A hook failed for this ticket. Include the error message in Detail. |
 
-Do not reproduce Erestor's full drafts in the report — they live on the tickets (or stayed in dry-run memory). Print one URL per ticket only when the action carries an id (drafted / talked-out).
+`nay` and `farewell` occur only on Jira. On Jira, council's check 0 (a bot `[SKELETON]` stands — the skeleton is `/celebrimbor`'s) records `quiet` with Detail "skeleton is celebrimbor's".
 
-After the report, release every workspace acquired in step 1a — the single sweep-wide tree for a single-repo project, or each cached multi-repo tree:
+**YouTrack action mapping.** On YouTrack, map the `action=` that `skeleton-rung.py` returns:
+
+| Decider action | Report action |
+|---|---|
+| `await_start` | `untouched` |
+| `draft_plan`, `redraft_plan` | `drafted` (or `dry-run` / `skipped` per the Posting gate) |
+| `answer_plan` | `answered` (or `dry-run` / `skipped`). A human `[NAY]` lands here too. |
+| `draft_skeleton` | `forth` — run the state transition on `forth` |
+| `done` | `forged` |
+| `await_plan`, `await_skeleton`, `redraft_skeleton`, `answer_skeleton`, `forge`, `at_rest` | `quiet` |
+
+An Erestor `[PARLEY]` reply in place of a plan or answer records `drafted`, as on Jira; the five-counsel limit (`talked-out`) is Jira's only.
+
+**Diagram fallback.** When council's diagram pipeline fails (render, screenshot, or attach) and the body posts as raw ASCII, append `; diagram fell back (<step>)` to the ticket's Detail, where `<step>` is `render`, `screenshot`, or `attach`.
+
+Watcher classification (`/anduin`, `/amon-sul`): watchers classify these rows by the
+**Stir rule** in `anduin/SKILL.md`; it is the one definition.
+
+Do not reproduce Erestor's full drafts in the report — they live on the tickets (or stayed in dry-run memory). Print one URL per ticket only when the action carries an id (drafted / answered / talked-out).
+
+After the report — or before any early stop once a workspace is held — release every workspace acquired in step 3 under the step 1a rules: the single sweep-wide tree for a single-repo project, or each cached multi-repo tree. If none was acquired, there is nothing to release:
 
 ```bash
 ~/.claude/hooks/skadi-worktree.sh release <workspace-path>
@@ -192,20 +223,12 @@ A mid-sweep crash that bypasses this step leaves the workspace under `$TMPDIR` f
 
 ## Rules
 
-- **YouTrack path is modify-only.** On YouTrack, Glorfindel drives the converted
-  `/council` (one living `[PLAN]` comment, no `[COUNSEL vN]` versions). Loop-safety
-  comes from `~/.claude/hooks/skeleton-rung.py` returning `await_plan` (nothing new
-  since the last edit) rather than the old append "no fresh counsel" check. The Jira
-  path keeps the append behavior.
-  On the YouTrack path the enrolment gate (step 3) is the decider's own work: a
-  planless ticket with no `[MELLON]`/`[FRIEND]` summons yields `await_start`, which
-  Glorfindel records as `untouched` — the same outcome the skill-level gate gave,
-  now derived in one place. The Jira path keeps its skill-level engagement gate.
-
+- **YouTrack path is modify-only** — see step 3; it follows council's *YouTrack modify-only path*, not council steps 1–6.
 - Glorfindel never posts more than the council would. Per-ticket behavior matches `/council` exactly.
-- `--dry-run` overrides `--confirm` — nothing to confirm if nothing is posted.
+- `--dry-run` overrides `--confirm` — nothing to confirm if nothing is written.
 - Errors on one ticket do not stop the sweep. Record and continue.
 - Sweep order is the order returned by the list hook.
 - **Jira sweeps require deliberate intent.** When tracker is `jira` without `--dry-run`, `--confirm`, or `--auto`, prompt before proceeding (step 1b). `--auto` skips the prompt — the flag is the deliberate intent it exists to confirm.
+- **`--auto` never prompts.** It also replaces the three mid-sweep prompts with stated defaults: missing `forth=` → no transition, `state unmapped` in Detail; missing repo routing → `(no repo)`; truncated list → proceed on the capped list. Each default is printed in the report so an attended run can seed or narrow.
 - Do not surface tracker tokens in logs, responses, or saved files.
 - Do not invent ticket IDs not returned by the list hook. The list is the authoritative scope.

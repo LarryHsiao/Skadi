@@ -25,6 +25,7 @@ Where Mithrandir leaves his counsel upon the work and Celebrimbor forges from a 
 /narvi <pr-or-mr-url>              # forge the amendments after a single confirm
 /narvi <pr-or-mr-url> --dry-run    # list the unaddressed comments, do not touch the tree
 /narvi <pr-or-mr-url> --no-confirm # forge straight through, no gate (sweep-mode entry)
+/narvi <pr-or-mr-url> --repo <path> # use <path> as the source repo instead of the cwd
 ```
 
 Dispatch on the **first positional argument**:
@@ -32,7 +33,7 @@ Dispatch on the **first positional argument**:
 - If absent, stop with: *"Narvi needs a PR or MR URL — without a forge there is no doorway to inscribe."*
 - If it does not match either URL pattern in the dispatch table, stop with: *"Narvi does not know that URL — it bears no PR or MR mark."*
 
-The `--dry-run` and `--no-confirm` flags may appear anywhere after the URL. `--no-confirm` bypasses the confirm-once gate in step 5 — used by `/durin` when an outer gate has already taken the user's word for the whole sweep. The flag is honoured for direct `/narvi` calls too, but the burden of intent shifts to the human typing it. No other flags are honoured.
+The `--dry-run` and `--no-confirm` flags may appear anywhere after the URL. `--no-confirm` bypasses the confirm-once gate in step 5 — used by `/durin` when an outer gate has already taken the user's word for the whole sweep. The flag is honoured for direct `/narvi` calls too, but the burden of intent shifts to the human typing it. `--repo <path>` names the source repo for pre-flight step 1c; `/durin` passes it so a sweep works from any cwd. No other flags are honoured.
 
 ## URL dispatch
 
@@ -136,7 +137,7 @@ a. **Forge dispatch.** Match the URL against the table. Resolve the two hooks. I
 
 b. **Forge auth sanity.** Run `gh auth status` (GitHub) or `glab auth status` (GitLab). If either fails, surface the message and stop.
 
-c. **Source repo.** From the current working directory, run `git rev-parse --show-toplevel` to find the **source repo** — the human's checkout that anchors Narvi to a project. If the cwd is not inside a git repo, stop with: *"Narvi cannot forge here — there is no git tree at this place."* The source repo is consulted for its remotes and refs; Narvi will not commit on it.
+c. **Source repo.** If `--repo <path>` was given, run `git -C <path> rev-parse --show-toplevel`; otherwise run `git rev-parse --show-toplevel` from the current working directory. The result is the **source repo** — the human's checkout that anchors Narvi to a project. If the command fails, stop with: *"Narvi cannot forge here — there is no git tree at this place."* The source repo is consulted for its remotes and refs; Narvi will not commit on it.
 
 d. **Remote match.** Parse the PR/MR URL's repo path — `<owner>/<repo>` for GitHub, `<group>[/<subgroup>]/<project>` for GitLab — case-insensitive. Run `git -C <source-repo> remote get-url origin` and parse its repo path the same way (strip the `.git` suffix, strip the SSH `git@<host>:` prefix or the `https?://<host>/` prefix, case-fold). If they do not match, stop with: *"This repo is `<local>`; the PR is on `<pr-repo>`. Narvi forges only where the tree stands."* This check runs before the workspace step, so a wrong-repo error never hides as a worktree-acquire failure.
 
@@ -281,7 +282,7 @@ b. Dispatch the smith via the Agent tool, `subagent_type: general-purpose`, `mod
 c. The smith returns one of two shapes (see `narvi.md`):
 
 - `[FORGED]` block — extract `commit`, `kind`, `path`, `comment`, and the one-sentence summary.
-- `[ABORT] <reason> (comment: <url>)` — record and continue to the next entry.
+- `[ABORT] <reason> (comment: <url>)` — record it, append an `aborted` line to the ledger (see *The ledger* under step 10), and continue to the next entry.
 
 Anything else: record as a malformed return and continue.
 
@@ -450,7 +451,7 @@ Send one entry, after the replies and before the report, with the body on stdin:
 printf '%s' "$ENTRY" | ~/.claude/hooks/handoff.sh send worklog-inbox
 ```
 
-`$ENTRY` opens with the header line `[work] <repo basename>` — the basename of the source repo from pre-flight step 1c, never the workspace or worktree name (the reminder hook's default project is the worktree's, and reads false here). The paragraph beneath says what was done, why, and the outcome: the PR/MR URL, how many comments were forged and aborted, and the `Weighed:` value.
+`$ENTRY` opens with the header line `[<category>] <repo basename>`. `<category>` is `work` when the source repo lies beneath the work root (the absolute path in `~/.skadi/worklog-work-root.md` when that file exists, else `~/work`) and `personal` otherwise. `<repo basename>` is the basename of the source repo from pre-flight step 1c, never the workspace or worktree name (the reminder hook's default project is the worktree's, and reads false here). The paragraph beneath says what was done, why, and the outcome: the PR/MR URL, how many comments were forged and aborted, and the `Weighed:` value.
 
 A failed send is a line in the report (`Worklog: send failed (<error>)`), never a stop. Skip this step when invoked with `--no-confirm` — that is sweep mode, where `/durin` sends one entry per repo swept (and so `/moria` one per hall) rather than one per PR.
 
@@ -554,7 +555,21 @@ After rendering, decide the workspace fate:
 
   The helper handles both worktree and temp-clone modes silently. The `Workspace:` row reads `released`.
 
-- **Keep on abort or failure.** If step 6d found scope-miss, step 7's verification failed, step 7b halted for any of its three reasons (a Blocker still standing, a mend's porcelain trip, or a mend's failing re-verification), or step 8's push failed, leave the workspace intact under `$TMPDIR` and name the reason. The human can inspect, recover any salvageable work, and release by hand with the same helper verb when done. The `Workspace:` row reads `kept at <path> (<reason>)`. (A pre-flight `pull --ff-only` rejection is a separate, earlier failure — pre-flight step 1e already releases that workspace itself, since it holds no smith work yet; the run never reaches step 10 in that case.)
+- **Keep on abort or failure.** If step 6d found scope-miss, step 7's verification failed, step 7b halted for any of its three reasons (a Blocker still standing, a mend's porcelain trip, or a mend's failing re-verification), or step 8's push failed, leave the workspace intact under `$TMPDIR` and name the reason. The human can inspect, recover any salvageable work, and release by hand with the same helper verb when done. The `Workspace:` row reads `kept at <path> (<reason>)`. Append a `held` line to the ledger (below). (A pre-flight `pull --ff-only` rejection is a separate, earlier failure — pre-flight step 1e already releases that workspace itself, since it holds no smith work yet; the run never reaches step 10 in that case.)
+
+### The ledger
+
+Narvi records two things for `/durin` in a per-repo Skadi state file, so a sweep does not re-run work that cannot move on its own. Write each event through the ledger hook, which resolves the file itself:
+
+```bash
+~/.claude/hooks/narvi-ledger.sh add <source-repo> aborted <anchor-url> <newest-comment-url>
+~/.claude/hooks/narvi-ledger.sh add <source-repo> held <pr-url> <workspace>
+```
+
+- `aborted` — on each `[ABORT]` in step 6c. `<anchor-url>` is the thread's first comment URL, `<newest-comment-url>` its last comment URL in the step-2 JSON.
+- `held` — when step 10 keeps the workspace.
+
+Narvi never reads or rewrites the ledger. `/durin` reads it: a `held` line counts while its workspace directory exists, and an `aborted` line drops a thread until a new reply changes its newest comment URL. A failed append is one report line, `Ledger: write failed (<error>)`, never a stop.
 
 ## After Narvi
 
@@ -578,7 +593,7 @@ Narvi does not auto-invoke either. The verbs stay separate so the human chooses 
 - The workspace is **released on the success path** (verification passed or was skipped, the weigh left no Blocker, push succeeded, no scope-miss) and **kept on any abort or failure**. The release verb is idempotent; the human may re-run it at any time to clean up a kept workspace.
 - Before any push, the branch is verified once via the same detection hooks `/argonath` uses (`argonath-detect.sh` + `argonath-run.sh`, tests and lint). A failing command halts the run exactly like a scope-miss: no push, workspace kept, the failure named in the report. No detected command is not a failure — it is named `skipped`, the same honesty `/argonath` renders for an absent command.
 - Before any push, the smith's own code is weighed once by Mithrandir's axes over `<pre>..HEAD` — the amendment alone, never the whole branch. A standing `Blocker` halts the run like a failing test; `Nice to have` and `Nit` rows are reported and passed over. The gate guards the reviewer's next read: a flaw Narvi introduces would earn a fresh comment, and Narvi would be summoned to answer its own leavings.
-- After a successful push, one worklog entry goes to `worklog-inbox` (step 9b) — direct invocations only, labelled with the source repo's basename. A failed send is reported, never fatal.
+- After a successful push, one worklog entry goes to `worklog-inbox` (step 9b) — direct invocations only, labelled `[work|personal] <source repo basename>` by the work root. A failed send is reported, never fatal.
 - After a successful push, a reviewer flaw that `/mithrandir`'s prior verdict on the PR/MR should have listed goes to the skadi channel as a proposal (step 9c) — in every mode, `--no-confirm` included, one message per run. Narvi never edits `skills/mithrandir/SKILL.md`; the user reviews the proposal in the skadi session. A failed send is reported, never fatal.
 - Do not surface forge tokens in logs, responses, or saved files.
 - Aborts are first-class outcomes, not failures. Name the flaw plainly; do not retry.

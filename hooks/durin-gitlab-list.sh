@@ -1,6 +1,7 @@
 #!/bin/bash
-# Usage: durin-gitlab-list.sh <scope>
-# Lists open GitLab MRs in the *current* repo (cwd's origin remote) for the sweep.
+# Usage: durin-gitlab-list.sh <scope> [<repo>]
+# Lists open GitLab MRs in the repo at <repo> (default: the cwd) for the sweep,
+# read through that repo's origin remote.
 #
 #   <scope>:
 #     mine -> mine only (assignee or author = current user)
@@ -14,7 +15,8 @@
 #       "number": 42,
 #       "title": "feat: add session summary hook",
 #       "head": "feat-session-summary",
-#       "base": "main"
+#       "base": "main",
+#       "cross_repo": false
 #     },
 #     ...
 #   ]
@@ -22,6 +24,11 @@
 # The sweeper fetches per-MR comment arrays via narvi-gitlab-comments.sh to
 # build the manifest — this list hook does not estimate counts, so the comment
 # bookkeeping has one source of truth.
+#
+# `cross_repo` is true when the MR's source project differs from its target
+# (a fork); the sweeper skips those, since origin does not carry the head. MRs
+# whose title bears `[pending]` or whose description holds the word `pending`
+# (word-bounded, case-insensitive) are dropped.
 #
 # On failure prints {"error":"..."} and exits non-zero.
 #
@@ -31,6 +38,7 @@ set -euo pipefail
 export LC_ALL=C.UTF-8
 
 SCOPE="${1:-mine}"
+REPO="${2:-.}"
 
 if [[ "$SCOPE" != "mine" && "$SCOPE" != "all" ]]; then
   jq -cn --arg s "$SCOPE" '{error: ("scope must be `mine` or `all`, got: " + $s)}'
@@ -47,14 +55,14 @@ if ! glab auth status >/dev/null 2>&1; then
   exit 1
 fi
 
-if ! git rev-parse --show-toplevel >/dev/null 2>&1; then
-  echo '{"error":"cwd is not inside a git repo"}'
+if ! git -C "$REPO" rev-parse --show-toplevel >/dev/null 2>&1; then
+  jq -cn --arg r "$REPO" '{error: ("not inside a git repo: " + $r)}'
   exit 1
 fi
 
-ORIGIN_URL=$(git remote get-url origin 2>/dev/null || true)
+ORIGIN_URL=$(git -C "$REPO" remote get-url origin 2>/dev/null || true)
 if [[ -z "$ORIGIN_URL" ]]; then
-  echo '{"error":"no origin remote on current repo"}'
+  jq -cn --arg r "$REPO" '{error: ("no origin remote on repo: " + $r)}'
   exit 1
 fi
 
@@ -93,12 +101,13 @@ fi
 jq -s 'add // []
   | map(select(
       ((.title       // "") | test("\\[pending\\]"; "i") | not) and
-      ((.description // "") | test("pending";       "i") | not)
+      ((.description // "") | test("\\bpending\\b"; "i") | not)
     ))
   | map({
       url: .web_url,
       number: .iid,
       title: .title,
       head: .source_branch,
-      base: .target_branch
+      base: .target_branch,
+      cross_repo: (.source_project_id != .target_project_id)
     })' "$raw_log"

@@ -91,6 +91,7 @@
       "Bash(~/.claude/hooks/narvi-gitlab-reply.sh:*)",
       "Bash(~/.claude/hooks/durin-github-list.sh:*)",
       "Bash(~/.claude/hooks/durin-gitlab-list.sh:*)",
+      "Bash(~/.claude/hooks/narvi-ledger.sh:*)",
       "Bash(~/.claude/hooks/youtrack-state.sh:*)",
       "Bash(~/.claude/hooks/jira-state.sh:*)",
       "Bash(~/.claude/hooks/working-jira-open.sh:*)",

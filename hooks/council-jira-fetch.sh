@@ -1,6 +1,7 @@
 #!/bin/bash
 # Usage: council-jira-fetch.sh <ISSUE-KEY>
-# Prints JSON: {summary, description, comments:[{author,login,text,created}], parent:{id,summary,description}|null}
+# Prints JSON: {summary, description, status:{name,category}, comments:[{author,login,text,created}], parent:{id,summary,description}|null}
+# status.category is the status category key ("new", "indeterminate", "done").
 # Resolves Jira creds via secret.sh (vault first, env fallback).
 # Uses Jira REST v3 (the v2 search API has been removed by Atlassian).
 # ADF descriptions/comments are flattened to plain text via Python.
@@ -46,7 +47,7 @@ fetch_to_file() {
   fi
 }
 
-if ! fetch_to_file "issue" "/rest/api/3/issue/$ISSUE_KEY?fields=summary,description,parent" "$issue_file"; then
+if ! fetch_to_file "issue" "/rest/api/3/issue/$ISSUE_KEY?fields=summary,description,status,parent" "$issue_file"; then
   exit 1
 fi
 if ! fetch_to_file "comments" "/rest/api/3/issue/$ISSUE_KEY/comment?maxResults=200" "$comments_file"; then
@@ -81,9 +82,14 @@ issue = json.load(open(sys.argv[1], "r", encoding="utf-8"))
 comments_doc = json.load(open(sys.argv[2], "r", encoding="utf-8"))
 
 fields = issue.get("fields") or {}
+status = fields.get("status") or {}
 out = {
     "summary": fields.get("summary") or "",
     "description": adf_to_text(fields.get("description")),
+    "status": {
+        "name": status.get("name") or "",
+        "category": (status.get("statusCategory") or {}).get("key") or "",
+    },
     "comments": [
         {
             "id":     c.get("id") or "",
