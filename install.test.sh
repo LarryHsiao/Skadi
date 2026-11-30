@@ -34,11 +34,26 @@ which_claude_md() { # path
 # three runs is the price of testing install.sh itself rather than a copy of its
 # condition, which would pass while the script stayed broken.
 run_install() { # home root
-  HOME="$1" bash "$INSTALL" "$2" >/dev/null 2>&1
+  HOME="$1" SKADI_LOCAL_SETTINGS="$1/settings.local.json" bash "$INSTALL" "$2" >/dev/null 2>&1
 }
+
+# How many times the settings file of a case excludes the root's CLAUDE.md. The
+# script stores the path as the OS spells it, so Windows needs the C:/ form.
+exclusions() { # home root
+  local entry="$2/CLAUDE.md"
+  command -v cygpath >/dev/null 2>&1 && entry="$(cygpath -m "$entry")"
+  grep -cF "\"$entry\"" "$1/settings.local.json" 2>/dev/null || true
+}
+
+# The clone's own local settings, which no run here may change.
+REAL_SETTINGS="$HERE/.claude/settings.local.json"
+real_digest() { md5sum "$REAL_SETTINGS" 2>/dev/null || echo "absent"; }
+expected_real="$(real_digest)"
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+# Physical form, so a symlinked temp folder (macOS) reads the same on both sides.
+TMP="$(cd "$TMP" && pwd -P)"
 
 # ── 1 · single-root machine: the default root carries the full rules ──
 expected_alone="full"
@@ -75,6 +90,32 @@ else
   actual_synced="pruned"
 fi
 check "plugin-owned skills/synced file is not pruned" "$expected_synced" "$actual_synced"
+
+# ── 5 · a root with the full file is excluded from the clone, once ──
+# Case 3 installed that root already; a second run must not add a second entry.
+expected_full_excluded="1"
+run_install "$TMP/profile" "$TMP/profile/.claude-personal"
+actual_full_excluded="$(exclusions "$TMP/profile" "$TMP/profile/.claude-personal")"
+check "full CLAUDE.md is excluded once across two runs" "$expected_full_excluded" "$actual_full_excluded"
+
+# ── 6 · a stub root adds no entry ──
+expected_stub_excluded="absent"
+actual_stub_excluded="$([[ -e "$TMP/beside/settings.local.json" ]] && echo "present" || echo "absent")"
+check "stub root writes no local settings" "$expected_stub_excluded" "$actual_stub_excluded"
+
+# ── 7 · invalid settings survive, and the install still completes ──
+expected_broken="0:{ not json:1"
+mkdir -p "$TMP/broken/.claude-personal"
+printf '{ not json' > "$TMP/broken/settings.local.json"
+HOME="$TMP/broken" SKADI_LOCAL_SETTINGS="$TMP/broken/settings.local.json" \
+  bash "$INSTALL" "$TMP/broken/.claude-personal" >/dev/null 2>"$TMP/broken/stderr"
+status=$?
+warnings="$(grep -c '^warning: .* not excluded' "$TMP/broken/stderr" || true)"
+actual_broken="$status:$(cat "$TMP/broken/settings.local.json"):$warnings"
+check "invalid settings are untouched, warned about, and the install completes" "$expected_broken" "$actual_broken"
+
+# ── 8 · the clone's own settings are as they were ──
+check "the real settings.local.json is unchanged" "$expected_real" "$(real_digest)"
 
 echo ""
 echo "── $pass passed, $fail failed ──"

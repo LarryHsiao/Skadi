@@ -6,6 +6,9 @@ set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+# The --pair and --all runs below install Claude roots too; keep their exclude
+# entries out of this clone's real local settings.
+export SKADI_LOCAL_SETTINGS="$TMP/settings.local.json"
 TEST_HOME="$TMP/home"
 CODEX_ROOT="$TEST_HOME/.codex"
 mkdir -p "$CODEX_ROOT"

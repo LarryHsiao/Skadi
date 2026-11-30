@@ -39,6 +39,13 @@ the same skill tree rendered into Codex's strict frontmatter, `$skill`
 invocations, and hook paths. Paired homes share Skadi routing and preferences
 under `~/.skadi/profiles/`, but never authentication or chat history.
 
+Inside this clone the repo's `CLAUDE.md` and its installed copy would both load.
+For each Claude home that takes the full file, `install.sh` adds that copy to
+`claudeMdExcludes` in the clone's git-ignored `.claude/settings.local.json`
+(`hooks/claude-md-excludes.py`; needs Python 3). Sessions here therefore follow
+the repo's rules, and other repos are unaffected. Check the script with
+`python3 hooks/test_claude_md_excludes.py`.
+
 ### Launching a profile
 
 Neither tool reads the registry at launch — each is pointed at a home by an

@@ -346,6 +346,19 @@ if [ "$CLAUDE_DIR" = "$HOME/.claude" ] && compgen -G "$HOME/.claude-*/" >/dev/nu
 fi
 install_file "$claude_md" "$CLAUDE_DIR/CLAUDE.md"
 
+# A session inside this clone loads the repo's CLAUDE.md and the installed copy
+# of it, the same rules twice. Name each full copy in the clone's git-ignored
+# local settings, so only the repo's loads here; other repos are unaffected.
+# SKADI_LOCAL_SETTINGS lets the tests aim this away from the real file.
+exclude_installed_copy() {
+  python3 "$REPO/hooks/claude-md-excludes.py" \
+    "${SKADI_LOCAL_SETTINGS:-$REPO/.claude/settings.local.json}" "$CLAUDE_DIR/CLAUDE.md" \
+    || echo "warning: $CLAUDE_DIR/CLAUDE.md not excluded from this clone; the install continues" >&2
+}
+if [ "$claude_md" = "$REPO/CLAUDE.md" ]; then
+  exclude_installed_copy
+fi
+
 # Global settings (with {{SKADI_ROOT}} substitution)
 install_settings "$REPO/settings.json" "$CLAUDE_DIR/settings.json"
 
