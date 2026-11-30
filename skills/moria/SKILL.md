@@ -70,6 +70,19 @@ one per line (a leading `- ` is optional):
 
 ## Workflow
 
+### 0. Board and lock
+
+Once the arguments are resolved, report this run per `docs/workflow/sweep-board.md`:
+
+```bash
+~/.claude/hooks/sweep-run.py start moria --scope "all repos"
+```
+
+Add `--dry-run` to that `start` command when this sweep was passed `--dry-run`; `end` takes no such flag.
+
+Moria takes no lock of its own; each hall's `/durin` locks its repo. A locked hall's row is `locked`, not `error`.
+Every way out afterwards runs `~/.claude/hooks/sweep-run.py end moria --verdict <stirred|quiet|error> --detail "<line>"`.
+
 ### 1. Resolve the halls
 
 Read `mend_repos.md` and parse its roots in listed order. If none, stop per the
@@ -137,6 +150,7 @@ Moria — sweep of <N> hall(s) — scope <mine|all>
 | 3 | skadi      | —      | error — <path> is no git tree                                                |
 
 Total: <N> repo(s) — <x> mended, <y> quiet, <z> error.
+Locked: <repo> (<holder>), …             (omit when no hall was locked)
 Not moving: <repo> <PR> <outcome>, …   (omit when no row qualifies)
 Errors: <z> hall(s) — <repo>, …        (omit when no hall errored)
 Kept workspaces:                         (omit when no Durin listed any)
@@ -147,11 +161,13 @@ Moria — STIRRED   (or)   Moria — QUIET   (or)   Moria — ERROR
 
 The Outcome cell is the hall's Durin `Total:` line, copied as-is. When Durin stopped
 before a report, the cell is `quiet — <Durin's stop message>` for an empty road or a
-manifest with no rows, else `error — <message>`. A hall is **mended** when at least one
+manifest with no rows, `locked — <the locked: line>` when Durin printed that line,
+else `error — <message>`. A locked hall counts with the quiet ones. A hall is **mended** when at least one
 of its rows is `forged N/N` or `forged M/N`. `Kept workspaces:` copies every path from
 each Durin's `Kept workspaces:` block.
 
-A hall **errors** when its Durin stopped without its aggregate report (no git tree,
+A hall **errors** when its Durin stopped without its aggregate report for any reason
+but a locked stop, an empty road, or an empty manifest (no git tree,
 no known forge, list-hook failure) or every per-URL row in its report is `error`.
 `Not moving:` names each per-URL `aborted`, `scope-miss`, `verify-failed`,
 `weigh-failed`, `push-failed`, `narvi-stopped`, `held`, or `error` row from a hall that

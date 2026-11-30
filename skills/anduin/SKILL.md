@@ -118,6 +118,19 @@ differences from YouTrack to know:
 
 ## Workflow
 
+### 0. Board and lock
+
+Once the arguments are resolved, report this run per `docs/workflow/sweep-board.md`:
+
+```bash
+~/.claude/hooks/sweep-run.py start anduin --scope "<tracker>/<project>" --lock "tickets:<tracker>:<project>"
+```
+
+Add `--dry-run` to that `start` command when this sweep was passed `--dry-run`; `end` takes no such flag.
+
+Every way out afterwards runs `~/.claude/hooks/sweep-run.py end anduin --verdict <stirred|quiet|error> --detail "<line>"`.
+On exit 3 stop as that document says for a held key.
+
 ### 1. Ride the council (Glorfindel)
 
 Invoke `/glorfindel` through the Skill tool with the gate flag resolved per the
@@ -206,6 +219,12 @@ the report:
 A **`--dry-run` pass writes nothing**, so it never stirs. A watch armed with
 `--dry-run` re-drafts the same plans on every tick and learns nothing new. Run
 `/<sweep> … --dry-run` once by hand, then arm the real watch.
+
+A **locked stop** — the sweep printed `sweep-run.py`'s `locked:` line because
+another session holds its key (`docs/workflow/sweep-board.md`) — is **never** an
+error ride. It reads QUIET. This means the ride itself stopped on a held key; a
+`locked` row inside a Moria or Rhovanion ride leaves the other rows to decide. A
+gate or prompt the user declined is not an error ride either.
 
 A ride is an **error ride** when any of these holds:
 

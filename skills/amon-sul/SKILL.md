@@ -147,6 +147,11 @@ re-derive it here.
   report (list-hook error object, missing filter, refused flag combination) or
   every row is `error`. A clean "road lies empty" stop is QUIET, never an error ride.
 
+**A locked stop is quiet, checked first.** When the ridden sweep itself stopped on a
+`locked:` line because another session holds its key (not a `locked` row inside a
+Moria or Rhovanion report), count the ride quiet, never an error ride,
+even without an aggregate report, and name the holder in the announce line.
+
 Then set the counters:
 
 - **Stirred** → `streak = 0`, `errors = 0` (work moved, watch closely).

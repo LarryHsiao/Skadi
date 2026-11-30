@@ -406,6 +406,10 @@
             <td>The situation board's channel writers: a tracker issue with its AC rate (Jira REST or YouTrack), the metis growth line, the standing Henneth and Galadriel links, and an <code>/amon-sul</code> sweep verdict</td>
           </tr>
           <tr>
+            <td><span class="name">sweep-run</span></td>
+            <td>One record per sweep run, which the board draws as a tile, and the lock that record holds so two sessions do not take the same project or repo at once. Every sweep skill calls it; a tool-call hook keeps it alive</td>
+          </tr>
+          <tr>
             <td><span class="name">board-manifest</span>, <span class="name">board-active</span>, <span class="name">board-server</span>, <span class="name">board</span></td>
             <td>The manifest the page polls, the single-homed flip that keeps exactly one hero ticket, the static server, and the one entry point <code>/board</code> routes every verb through</td>
           </tr>

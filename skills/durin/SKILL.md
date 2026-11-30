@@ -46,6 +46,19 @@ Both list hooks take `<scope> <source-repo>` and emit the same JSON shape — `[
 
 ## Workflow
 
+### 0. Board and lock
+
+As soon as the source repo is resolved (step 1a), before anything else touches it, report this run per `docs/workflow/sweep-board.md`:
+
+```bash
+~/.claude/hooks/sweep-run.py start durin --scope "<repo basename>" --lock "mend:<source-repo>"
+```
+
+Add `--dry-run` to that `start` command when this sweep was passed `--dry-run`; `end` takes no such flag.
+
+Every way out afterwards runs `~/.claude/hooks/sweep-run.py end durin --verdict <stirred|quiet|error> --detail "<line>"`.
+On exit 3 stop as that document says for a held key.
+
 ### 1. Pre-flight
 
 In order:

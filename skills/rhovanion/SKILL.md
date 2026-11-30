@@ -129,6 +129,19 @@ youtrack:MET = 1718586300000
 
 ## Workflow
 
+### 0. Board and lock
+
+Once the arguments are resolved, report this run per `docs/workflow/sweep-board.md`:
+
+```bash
+~/.claude/hooks/sweep-run.py start rhovanion --scope "all projects"
+```
+
+Add `--dry-run` to that `start` command when this sweep was passed `--dry-run`; `end` takes no such flag.
+
+Rhovanion takes no lock of its own; each ridden `/anduin` locks its project. A locked project's row is `locked`, not `error`, and its cursor stays.
+Every way out afterwards runs `~/.claude/hooks/sweep-run.py end rhovanion --verdict <stirred|quiet|error> --detail "<line>"`.
+
 ### 1. Resolve the rivers
 
 Read `pipeline_projects.md` and parse its lines in listed order, each into
@@ -176,10 +189,12 @@ d. **Some moved → ride.** Dispatch `/anduin` through the Skill tool with the l
 
    Let Anduin do its whole job — both stages, the decider, the merged-ticket close,
    its combined report and verdict. Hold its `Anduin — STIRRED`/`QUIET`/`ERROR` line.
+   When Anduin printed a `locked:` line, another session holds the project: record the
+   row as `locked`, count it among the skipped, and skip step e.
 
 e. **Advance the cursor** — set `<tracker>:<project> = now_ms` — **only on a real
    ride** (bare or `--confirm`) **whose Anduin report has no `error` or `aborted`
-   row and no `error: <msg>` stage line**. Otherwise leave the cursor unchanged, so
+   row and no `error: <msg>` stage line**, and never for a `locked` row. Otherwise leave the cursor unchanged, so
    the next run still sees the unfinished work. When a cursor advances, write
    `pipeline_cursors.md` at once, before the next project, so a session that dies
    mid-loop keeps every ride already done.
@@ -204,6 +219,7 @@ Rhovanion — sweep of <N> river(s)
 | 3 | youtrack:MET  | error   | probe failed — <one-line reason> |
 
 Total: <N> project(s) — <r> rode, <s> skipped, <e> error.
+Locked: <project> (<holder>), …   (omit when no project was locked)
 
 Rhovanion — STIRRED   (or)   Rhovanion — QUIET   (or)   Rhovanion — ERROR
 ```
@@ -212,7 +228,7 @@ Decide the verdict by the **Stir rule** in `anduin/SKILL.md`, in precedence orde
 
 - **ERROR** if any row is a probe error, a refused line, or a ridden Anduin returned `Anduin — ERROR`.
 - **STIRRED** if any ridden project's Anduin returned `Anduin — STIRRED`.
-- **QUIET** if every project was skipped or rode to `Anduin — QUIET`.
+- **QUIET** if every project was skipped, locked, or rode to `Anduin — QUIET`.
 
 The verdict line is the contract an adaptive watcher reads to set its streak and
 error count. Always emit exactly one of the three tokens.
