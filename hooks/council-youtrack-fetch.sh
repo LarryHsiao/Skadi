@@ -1,6 +1,7 @@
 #!/bin/bash
 # Usage: council-youtrack-fetch.sh <TICKET-ID>
-# Prints JSON: {summary, description, comments:[{author,login,text,created}], parent:{id,summary,description}|null}
+# Prints JSON: {summary, description, resolved, state, comments:[{author,login,text,created}], parent:{id,summary,description}|null}
+# resolved is true when YouTrack has stamped the issue resolved; state is the State field's name ("" if none).
 # Resolves YOUTRACK_URL and YOUTRACK_TOKEN via secret.sh (vault first, env fallback).
 # On failure, prints {"error":"...","response":"..."} (server body included) and exits non-zero.
 #
@@ -48,7 +49,7 @@ fetch_to_file() {
   fi
 }
 
-if ! fetch_to_file "issue" "/api/issues/$TICKET_ID?fields=summary,description,parent(issues(idReadable,summary,description))" "$issue_file"; then
+if ! fetch_to_file "issue" "/api/issues/$TICKET_ID?fields=summary,description,resolved,customFields(name,value(name)),parent(issues(idReadable,summary,description))" "$issue_file"; then
   exit 1
 fi
 if ! fetch_to_file "comments" "/api/issues/$TICKET_ID/comments?fields=id,text,author(name,login),created,updated&\$top=200" "$comments_file"; then
@@ -61,6 +62,8 @@ jq -n \
   '($issue_arr[0]) as $issue | ($comments_arr[0]) as $comments | {
     summary: ($issue.summary // ""),
     description: ($issue.description // ""),
+    resolved: ($issue.resolved != null),
+    state: ([($issue.customFields // [])[] | select(.name == "State") | .value.name?] | first // ""),
     comments: ($comments | map({
       id: (.id // ""),
       author: (.author.name // ""),

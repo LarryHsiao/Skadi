@@ -1,6 +1,6 @@
 ---
 name: rhovanion
-description: Use when the user runs /rhovanion [--dry-run] [--confirm]. Sweeps every tracker project in your global pipeline list (pipeline_projects.md), but gates each behind a cheap per-project movement probe — it dispatches the full /anduin council→forge pipeline for a project only when that project's tickets have moved since its last ride (tracked by a per-project cursor in pipeline_cursors.md). Quiet projects cost one tracker query apiece, not a whole pipeline. Prints one combined report ending in a plain STIRRED/QUIET verdict. The forge stage inherits /anduin's default — UNATTENDED unless --dry-run or --confirm. Sequential across projects, so no two pipelines contend. Run alone for a single pass, or wrap in /amon-sul rhovanion … for an adaptive, single-timer watch of the whole watershed.
+description: Use when the user runs /rhovanion [--dry-run] [--confirm]. Sweeps every tracker project in your global pipeline list (pipeline_projects.md), but gates each behind a cheap per-project movement probe — it dispatches the full /anduin council→forge pipeline for a project only when that project's tickets have moved since its last ride (tracked by a per-project cursor in pipeline_cursors.md). Quiet projects cost one tracker query apiece, not a whole pipeline. Prints one combined report ending in a plain STIRRED/QUIET/ERROR verdict. The forge stage inherits /anduin's default — UNATTENDED unless --dry-run or --confirm. Sequential across projects, so no two pipelines contend. Run alone for a single pass, or wrap in /amon-sul rhovanion … for an adaptive, single-timer watch of the whole watershed.
 purpose: Sweeps every project in the global pipeline list, gated by a movement probe.
 user_invocable: true
 stage: vigil
@@ -25,7 +25,7 @@ actually moved; the still rivers cost a single tracker query, not a council.
   exactly. Rhovanion posts, transitions, and forges nothing of its own — it only
   probes, orders the many, and sums their reports. Every comment, verdict, and PR
   is Anduin's (and Glorfindel's and Aulë's beneath it).
-- **One global list, not per-project.** The projects to sweep come from
+- **One list per profile, not per-project.** The projects to sweep come from
   `pipeline_projects.md` — a flat list of `<tracker> <project> --filter …` lines,
   set once.
 - **The cursor is the gate.** A per-project cursor in `pipeline_cursors.md` records
@@ -33,11 +33,17 @@ actually moved; the still rivers cost a single tracker query, not a council.
   updated since that mark; **zero moved → skip, paying one query; some moved →
   ride the full pipeline, then advance the cursor.** This is what keeps a hot watch
   from re-planning still boards every tick.
+  A ride that writes to the tracker (a council post, a forge note, a state move)
+  updates tickets after its own cursor, so it costs one follow-up ride on the next
+  pass; that ride usually comes back `QUIET`, and the probe gates again after it.
 - **Sequential across projects.** Rhovanion rides one project's Anduin to its end
   before the next. No two pipelines contend; the order is the list's order.
 - **A project error does not sink the rest.** A probe that fails (credentials gone,
   tracker unreachable) or an Anduin that errors makes that one row stop with its
-  error — Rhovanion records it and rides on to the next river.
+  error — Rhovanion records it and rides on to the next river. The ride's verdict
+  is still ERROR (Stir rule), so a line refused or a probe failing on every tick
+  stops a `/amon-sul rhovanion` watch after two rides, even while other projects move.
+  Mend or remove that line to keep the watch alive.
 
 ## Argument parsing
 
@@ -45,8 +51,11 @@ actually moved; the still rivers cost a single tracker query, not a council.
 
 | Argument | Required | Meaning |
 |---|---|---|
-| `--dry-run` | no | Probe every project and report what *would* ride; pass `--dry-run` to each dispatched `/anduin` (plans/reports, forges nothing). **Cursors are not advanced** — a dry pass must not blind the next real run. |
-| `--confirm` | no | Pass `--confirm` to each dispatched `/anduin` (prompt before each council post and each PR-open). Cursors advance on each ride. |
+| `--dry-run` | no | Probe every project and report what *would* ride; pass `--dry-run` to each dispatched `/anduin` (plans/reports, forges nothing). **`pipeline_cursors.md` is never written** — a dry pass must not blind the next real run. Dry cursors are kept in session memory only (step 2e). |
+| `--confirm` | no | Pass `--confirm` to each dispatched `/anduin` (prompt before each council post, at Aulë's gate, and before each PR-open). Attended runs only — under an unattended watch the first prompt freezes the ride. Cursors advance per the cursor rule in step 2e. |
+
+If both `--dry-run` and `--confirm` are given, `--dry-run` wins: pass only
+`--dry-run` to each `/anduin` and write no cursor to the file.
 
 There is **no project argument** — the projects come from the global list. There is
 no `--auto` to type: like `/anduin`, the forge runs **unattended by default**; the
@@ -55,25 +64,38 @@ gate flags are how you turn it off.
 > **The forge blast radius is the default, by design.** Bare `/rhovanion` dispatches
 > each moved project's `/anduin` with no gate, and `/anduin` forges unattended up to
 > its `--max` (default 3) per pass. So a bare sweep opens real PRs across every moved
-> project, and `/amon-sul rhovanion …` does so every tick a project stirs. The brakes
-> are `--dry-run` (forge nothing) and `--confirm` (prompt per PR). Prefer a
-> `--dry-run` watch first to see what would forge before arming the real thing.
+> project, and `/amon-sul rhovanion …` does so every tick a project stirs. For an
+> unattended watch the brakes are a per-line `--max` or not arming the watch;
+> `--confirm` is for attended runs only. Run `/rhovanion --dry-run` once by hand to
+> see what would forge, then arm the real watch.
 
 ## The two memory files
 
-Both live under `~/.skadi/rhovanion/` — the global skadi store, beside `/handoff`'s and
-`/moria`'s own state. They are **not** in the per-project memory directory (where
-`default_filters.md` and `repo_routing.md` live): the watershed is yours across every
-project, and — crucially — the cursor is persistent state. Were it keyed per working
-directory, summoning Rhovanion from a different folder would find no cursor, read every
-project as cold-start, and re-forge the whole watershed. A fixed global path reads the
-same from anywhere.
+Both live under `~/.skadi/profiles/${SKADI_PROFILE:-default}/rhovanion/`: one list and
+one set of cursors per profile, the same from any folder. This is a deliberate
+exception to `skadi-state.sh`'s per-folder keying — a cursor keyed per folder would
+read as cold start from any other folder and re-ride every project.
+
+**Migration (one time).** If a file is absent at the profile path but present at the
+old `~/.skadi/rhovanion/` path, read the old file and copy it to the profile path.
+From then on only the profile path is read and written. The old files are left in
+place.
+
+**Routing still resolves from the starting folder.** The inner skills read
+`repo_routing.md`, `forge_routing.md`, `state_mapping.md` and `base_branch.md` through
+`~/.claude/hooks/skadi-state.sh path "${SKADI_PROFILE:-default}" "$PWD" <file>`, which is
+keyed by the folder the session runs in. Start Rhovanion (and `/amon-sul rhovanion`)
+from the folder whose Skadi state holds the routing for every listed project. Step 1
+checks this before any probe.
 
 ### `pipeline_projects.md` — the list, set once
 
 Its body is a flat list of pipeline lines, one per project (a leading `- ` is
 optional). Each line is an `/anduin` invocation **less its gate flags** — tracker,
-project, the straddle filter, and an optional per-project `--max`:
+project, the straddle filter, and an optional per-project `--max`. `--filter` is
+**required on every line** (the probe has no default-filter fallback); a line without
+one is refused with `error — no --filter on line`. The tracker `yt` is normalized to
+`youtrack` when parsed.
 
 ```
 - youtrack URD --filter "#Unresolved"
@@ -85,9 +107,10 @@ project, the straddle filter, and an optional per-project `--max`:
   pipeline lines to pipeline_projects.md."*
 - The **filter must straddle Open and the `forth` state**, exactly as `/anduin`
   requires (`#Unresolved` on YouTrack, `statusCategory != Done` on Jira) — else the
-  forge stage never sees a council-advanced ticket. If a line's filter is a
-  single-state scope, warn once per that line and ride it anyway; the hand-off
-  stalls but the council stage still works.
+  forge stage never sees a council-advanced ticket. A line whose filter names a
+  single state (e.g. `state:Open`, `status = Open`) is refused when the list is
+  parsed: its row reads `error — filter does not straddle forth`, it is neither
+  probed nor dispatched, and its cursor is untouched. Fix the line to clear it.
 
 ### `pipeline_cursors.md` — the state, written by Rhovanion
 
@@ -110,7 +133,17 @@ youtrack:MET = 1718586300000
 
 Read `pipeline_projects.md` and parse its lines in listed order, each into
 `<tracker> <project> <filter> [--max N]`. If none, stop per the list rule above.
-Read `pipeline_cursors.md` once into memory (absent → all cursors `0`).
+Normalize `yt` to `youtrack`. Mark each line with no `--filter`, and each
+single-state-filter line, refused per the list rule; step 2 skips it.
+Read `pipeline_cursors.md` once into memory (absent → all cursors `0`; see the
+migration note for the old path).
+
+**Routing preflight.** Resolve `repo_routing.md` and `forge_routing.md` with
+`~/.claude/hooks/skadi-state.sh path "${SKADI_PROFILE:-default}" "$PWD" <file>`. For each
+line not already refused, check that each file has a line keyed `<tracker>:<project>`
+or `<tracker>:<project>:<tag>`. If either is missing, refuse the line with
+`error — no <file> entry for <tracker>:<project>; start Rhovanion from the folder that
+routes it`. It is neither probed nor dispatched, and its cursor is untouched.
 
 ### 2. Probe and ride each river, in turn
 
@@ -120,7 +153,8 @@ a. **Capture `now_ms`** — the current epoch-ms, the prospective new cursor for
    project. Read it once, before the probe, so a write landing mid-ride is caught by
    the next pass rather than silently swallowed.
 
-b. **Cheap probe.** Look up the project's cursor (default `0`). Run the probe hook
+b. **Cheap probe.** Look up the project's cursor (default `0`; on `--dry-run`, use
+   this session's dry cursor for the project when one exists). Run the probe hook
    for its tracker through the Bash tool:
    - **youtrack** → `~/.claude/hooks/rhovanion-youtrack-probe.sh <project> <filter> <cursor>`
    - **jira** → `~/.claude/hooks/rhovanion-jira-probe.sh <project> <filter> <cursor>`
@@ -141,13 +175,20 @@ d. **Some moved → ride.** Dispatch `/anduin` through the Skill tool with the l
    - **`--confirm`** → `/anduin <tracker> <project> --filter <filter> [--max N] --confirm`.
 
    Let Anduin do its whole job — both stages, the decider, the merged-ticket close,
-   its combined report and verdict. Hold its `Anduin — STIRRED`/`QUIET` line.
+   its combined report and verdict. Hold its `Anduin — STIRRED`/`QUIET`/`ERROR` line.
 
 e. **Advance the cursor** — set `<tracker>:<project> = now_ms` — **only on a real
-   ride** (bare or `--confirm`). On `--dry-run`, leave the cursor unchanged, so the
-   next real run still sees the movement.
+   ride** (bare or `--confirm`) **whose Anduin report has no `error` or `aborted`
+   row and no `error: <msg>` stage line**. Otherwise leave the cursor unchanged, so
+   the next run still sees the unfinished work. When a cursor advances, write
+   `pipeline_cursors.md` at once, before the next project, so a session that dies
+   mid-loop keeps every ride already done.
 
-After the loop, write `pipeline_cursors.md` back if any cursor advanced.
+   On `--dry-run`, never write the file. Record `now_ms` as the project's **dry
+   cursor** in this session's memory only, under the same condition (no `error` or
+   `aborted` row, no `error: <msg>` stage line). A later `--dry-run` pass in the same
+   session probes from it, so a dry watch skips projects it has already previewed
+   until they move again. A real pass ignores dry cursors.
 
 ### 3. Aggregate the report and verdict
 
@@ -164,18 +205,19 @@ Rhovanion — sweep of <N> river(s)
 
 Total: <N> project(s) — <r> rode, <s> skipped, <e> error.
 
-Rhovanion — STIRRED   (or)   Rhovanion — QUIET
+Rhovanion — STIRRED   (or)   Rhovanion — QUIET   (or)   Rhovanion — ERROR
 ```
 
-Decide the verdict:
+Decide the verdict by the **Stir rule** in `anduin/SKILL.md`, in precedence order:
 
+- **ERROR** if any row is a probe error, a refused line, or a ridden Anduin returned `Anduin — ERROR`.
 - **STIRRED** if any ridden project's Anduin returned `Anduin — STIRRED`.
-- **QUIET** if every project was skipped, errored, or rode to `Anduin — QUIET`.
+- **QUIET** if every project was skipped or rode to `Anduin — QUIET`.
 
-The verdict line is the contract an adaptive watcher reads to set its streak. Always
-emit exactly one of the two tokens.
+The verdict line is the contract an adaptive watcher reads to set its streak and
+error count. Always emit exactly one of the three tokens.
 
-> **Wrapping in `/amon-sul`.** `/amon-sul rhovanion [--dry-run|--confirm] [--active HH-HH]`
+> **Wrapping in `/amon-sul`.** `/amon-sul rhovanion [--dry-run] [--confirm] [--active HH-HH]`
 > rides Rhovanion on the adaptive back-off ladder, reading this verdict line each
 > tick to pace itself. The cursor gate is what makes the hot ticks cheap: a single
 > busy project keeps the timer at 5 minutes, yet the still projects cost only their
@@ -189,9 +231,11 @@ emit exactly one of the two tokens.
 - **Sequential across projects, always.** One project's Anduin finishes before the
   next begins. Never dispatch them in parallel — the sequence is the cure for
   contention, exactly as within `/anduin`.
-- **The cursor advances only on a real ride.** A `--dry-run` pass changes no cursor,
-  so it never blinds the next real run. A probe error changes no cursor either — the
-  movement it failed to read is still owed.
+- **The cursor file advances only on a real ride.** A `--dry-run` pass writes no
+  cursor to the file (its dry cursors live in session memory), so it never blinds the
+  next real run. A probe error changes no cursor either — the
+  movement it failed to read is still owed. A ride whose Anduin report holds an
+  `error` or `aborted` row changes no cursor — that work is still owed too.
 - **External PR-merges are caught on the next movement ride, not instantly.** A PR
   merging on the forge leaves no ticket update, so the probe does not see it; Aulë's
   merge-close (Anduin's step 5b) runs the next time that project's tickets move and

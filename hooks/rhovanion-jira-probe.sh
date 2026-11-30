@@ -4,20 +4,24 @@
 # `updated` timestamp is newer than CURSOR-MS. This is Rhovanion's gate — it
 # rides /anduin for a project only when this prints a count > 0.
 #   FILTER (required): saved-filter ID (all digits, e.g. "10363") or a raw JQL
-#     fragment — resolved exactly as the glorfindel-jira-list hook resolves it.
+#     fragment — scoped to the project exactly as glorfindel-jira-list.sh does.
 #   CURSOR-MS (optional): epoch milliseconds of the project's last ride. Absent
 #     or "0" means cold start — every in-scope issue counts as moved.
 # Prints a single integer (issues updated since the cursor, capped at one page).
 # On failure, prints {"error":"...","response":"..."} and exits non-zero.
 #
-# JQL's `updated >` carries minute precision and is evaluated in the token
-# owner's timezone; the cursor is formatted in local machine time. A sub-minute
-# or timezone skew can at worst trigger one extra ride — never a missed one.
+# The bound is relative — `updated >= "-Nm"`, N = ceil(minutes since the cursor)
+# + 1 — so Jira evaluates it against its own clock and no timezone enters. An
+# absolute date string would be read in the token owner's profile timezone,
+# and a machine ahead of that zone would skip updates. Rounding up and the
+# extra minute can only widen the window: at worst one extra ride, never a
+# missed one. Cursor 0 omits the bound (cold start counts every issue).
 
 set -euo pipefail
 export LC_ALL=C.UTF-8
 
 PAGE_SIZE=50
+MS_PER_MINUTE=60000
 
 PROJECT_KEY="${1:-}"
 FILTER="${2:-}"
@@ -46,16 +50,20 @@ fi
 
 URL="${URL%/}"
 
-cursor_sec=$((CURSOR_MS / 1000))
-# GNU date wants `-d @epoch`; BSD/macOS date wants `-r epoch`. Try GNU first.
-cursor_ts=$(date -d "@$cursor_sec" "+%Y/%m/%d %H:%M" 2>/dev/null \
-  || date -r "$cursor_sec" "+%Y/%m/%d %H:%M")
-
 if [[ "$FILTER" =~ ^[0-9]+$ ]]; then
-  jql="filter = $FILTER AND updated > \"$cursor_ts\" ORDER BY updated DESC"
+  jql="project = $PROJECT_KEY AND filter = $FILTER"
 else
-  jql="project = $PROJECT_KEY AND ($FILTER) AND updated > \"$cursor_ts\" ORDER BY updated DESC"
+  jql="project = $PROJECT_KEY AND ($FILTER)"
 fi
+
+if [[ "$CURSOR_MS" != 0 ]]; then
+  now_ms=$(( $(date +%s) * 1000 ))
+  elapsed_ms=$(( now_ms - CURSOR_MS ))
+  if (( elapsed_ms < 0 )); then elapsed_ms=0; fi
+  minutes=$(( (elapsed_ms + MS_PER_MINUTE - 1) / MS_PER_MINUTE + 1 ))
+  jql="$jql AND updated >= \"-${minutes}m\""
+fi
+jql="$jql ORDER BY updated DESC"
 
 page_file=$(mktemp)
 trap 'rm -f "$page_file"' EXIT

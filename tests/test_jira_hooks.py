@@ -83,7 +83,9 @@ class EditHookDryRunTest(unittest.TestCase):
 class FetchHookIdTest(unittest.TestCase):
     """council-jira-fetch.sh emits each comment's id (drives edit-in-place)."""
 
-    ISSUE = {"fields": {"summary": "Renew the plan", "description": "do it"}}
+    ISSUE = {"fields": {"summary": "Renew the plan", "description": "do it",
+                        "status": {"name": "Done",
+                                   "statusCategory": {"key": "done"}}}}
     COMMENTS = {"comments": [
         {"id": "10042",
          "author": {"displayName": "Elrond", "emailAddress": "elrond@x.test"},
@@ -129,6 +131,13 @@ class FetchHookIdTest(unittest.TestCase):
         out = json.loads(r.stdout)
         self.assertEqual(out["summary"], expected_summary)
         self.assertTrue(out["comments"][0]["text"].startswith("[COUNSEL v1]"))
+
+    def test_status_name_and_category(self):
+        expected_status = {"name": "Done", "category": "done"}
+        r = self._run_with_curl_stub()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual(out["status"], expected_status)
 
 
 if __name__ == "__main__":

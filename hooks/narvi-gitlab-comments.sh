@@ -77,7 +77,8 @@ trap 'rm -f "$discussions_log"' EXIT
 
 if ! glab api --paginate "projects/$ENCODED/merge_requests/$IID/discussions" \
       >"$discussions_log" 2>&1; then
-  cat "$discussions_log" >&2
+  jq -cn --arg u "$URL" --rawfile r "$discussions_log" \
+    '{error: ("glab api discussions failed for " + $u), response: $r}'
   exit 1
 fi
 

@@ -2,8 +2,9 @@
 # Usage: glorfindel-jira-list.sh <PROJECT-KEY> <FILTER>
 # Lists issues in a Jira project matching the given filter.
 #   FILTER (required):
-#     - All-digits string (e.g. "10363") -> treat as saved filter ID:
-#         jql = "filter = 10363"
+#     - All-digits string (e.g. "10363") -> treat as saved filter ID,
+#       ANDed with the project clause (a saved filter may span projects):
+#         jql = "project = <KEY> AND filter = 10363"
 #     - Otherwise -> treat as raw JQL fragment, ANDed with the project clause:
 #         jql = "project = <KEY> AND <FILTER>"
 # Prints JSON array: [{"id":"PSG-4264","summary":"..."}]
@@ -44,7 +45,7 @@ fi
 URL="${URL%/}"
 
 if [[ "$FILTER" =~ ^[0-9]+$ ]]; then
-  jql="filter = $FILTER"
+  jql="project = $PROJECT_KEY AND filter = $FILTER"
 else
   jql="project = $PROJECT_KEY AND ($FILTER)"
 fi

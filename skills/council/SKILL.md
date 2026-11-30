@@ -34,7 +34,7 @@ Two trackers are wired today:
 **Hybrid dispatch rule.** Resolve the tracker for a given `/council [tracker:]TICKET-ID` invocation in this order:
 
 1. **Explicit override.** If the argument carries a tracker prefix — `youtrack:MET-1`, `yt:MET-1`, `jira:PSG-4264` — that wins. Strip the prefix and use the remainder as the ticket ID. Accept `youtrack` or `yt`; accept `jira`. Case-insensitive.
-2. **Per-project memory.** Read `tracker_routing.md` from the project memory directory. The file maps a project key prefix to a tracker:
+2. **Skadi state mapping.** Read `tracker_routing.md` at the path `~/.claude/hooks/skadi-state.sh path "${SKADI_PROFILE:-default}" "$PWD" tracker_routing.md` prints. The file maps a project key prefix to a tracker:
 
    ```markdown
    ---
@@ -48,7 +48,7 @@ Two trackers are wired today:
    ```
 
    Match the prefix of the ticket ID (`MET-1` → prefix `MET`) against the table; if found, use the named tracker.
-3. **Ask.** No prefix override, no memory mapping — ask the user via AskUserQuestion which tracker to use, then offer to save the mapping to memory for next time.
+3. **Ask.** No prefix override, no memory mapping — ask the user via AskUserQuestion which tracker to use, then offer to save the mapping to that `tracker_routing.md` for next time.
 
 Once the tracker is chosen, all subsequent steps use that backend's hooks. The ticket-ID prefix itself is just a project shortName; do not hardcode any list of valid prefixes.
 
@@ -58,9 +58,9 @@ Once the tracker is chosen, all subsequent steps use that backend's hooks. The t
 
 ## Working-directory contract
 
-Erestor's working directory comes from a per-project memory file `repo_routing.md`, **not** from the user's current shell pwd. Resolution order:
+Erestor's working directory comes from the Skadi state file `repo_routing.md`, **not** from the user's current shell pwd. Resolution order:
 
-1. **Memory mapping.** Read `repo_routing.md` from the project memory directory.
+1. **Skadi state mapping.** Read `repo_routing.md` at the path `~/.claude/hooks/skadi-state.sh path "${SKADI_PROFILE:-default}" "$PWD" repo_routing.md` prints.
    - **Single-repo (default).** Look up `<tracker>:<project>` (e.g. `youtrack:MET`). If found, that's the **source repo path**. If the value is `(no repo)`, tell Erestor explicitly that this ticket has no codebase context — he drafts from ticket text alone, and the worktree step below is skipped.
    - **Multi-repo (sub-keyed).** A project whose tickets span several repos declares **sub-keyed** entries instead — a line whose key carries a third segment, `<tracker>:<project>:<tag>` (e.g. `jira:PSG:APP`, `jira:PSG:WEB`). To detect the case, scan `repo_routing.md` for any line keyed with the `<tracker>:<project>:` prefix; when one or more exist, this project is multi-repo and the bare key is *not* used. Derive the **tag** from the ticket summary: scan its leading bracket tags `[…]` for the first that matches a declared sub-key (case-insensitive), then look up `<tracker>:<project>:<tag>` for the source repo path (`(no repo)` honoured as above). A summary bearing **no matching sub-key tag** has no repo for this ticket — treat it as `(no repo)` (Erestor drafts from ticket text, worktree skipped) and say so plainly. Tags that are not sub-keys — region or flavour markers like `[NA]`, `[JP]` — are ignored for routing; only the declared layer tags steer the tree.
 2. **Ask and save.** If no entry, prompt the user via AskUserQuestion with options:

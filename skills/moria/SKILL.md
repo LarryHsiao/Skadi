@@ -1,6 +1,6 @@
 ---
 name: moria
-description: Use when the user runs /moria [--scope mine|all] [--dry-run] [--auto] [--confirm]. Sweeps every repo in your global mend list (mend_repos.md) for open PRs/MRs bearing unaddressed comments — loops /durin --repo over each root in turn, then prints one combined report ending in a plain STIRRED/QUIET verdict. Mend follows comments across all your repos, on no project's schedule. The forge of each repo is auto-detected from its origin (github | gitlab). Per-repo behavior matches /durin exactly; one global list, set once.
+description: Use when the user runs /moria [--scope mine|all] [--max N] [--dry-run] [--auto] [--confirm]. Sweeps every repo in your global mend list (mend_repos.md) for open PRs/MRs bearing unaddressed comments — loops /durin --repo over each root in turn, then prints one combined report ending in a plain STIRRED/QUIET/ERROR verdict. Mend follows comments across all your repos, on no project's schedule. The forge of each repo is auto-detected from its origin (github | gitlab). Per-repo behavior matches /durin exactly; one global list, set once.
 purpose: Sweeps every repo in the global mend list for unaddressed PR/MR comments.
 user_invocable: true
 stage: vigil
@@ -35,14 +35,15 @@ PRs wherever they land — it answers to no single project's forge pass.
 
 ## Argument parsing
 
-`/moria [--scope mine|all] [--dry-run] [--auto] [--confirm]`
+`/moria [--scope mine|all] [--max N] [--dry-run] [--auto] [--confirm]`
 
 | Argument | Required | Meaning |
 |---|---|---|
 | `--scope mine\|all` | no | Passed to each `/durin`. `mine` (default) — PRs/MRs you authored. `all` — every open PR/MR in each repo. |
+| `--max N` | no | Passed to each `/durin`: the cap on PRs/MRs dispatched per repo. Default 3; Durin refuses `N < 1` and caps at 10. |
 | `--dry-run` | no | Render each repo's manifest, write nothing. Each `/durin` runs with `--dry-run`; no outer gate (nothing writes). |
 | `--auto` | no | Skip Moria's outer gate; sweep unattended. Each `/durin` runs with `--auto`. |
-| `--confirm` | no | Redundant with the default-on outer gate; accepted for parallel with `/durin` and `/glorfindel`. |
+| `--confirm` | no | Redundant with the default-on outer gate; accepted for parallel with `/durin` and `/glorfindel`. Attended runs only — under an unattended watch the gate freezes the ride. |
 
 There is **no repo argument** — the roots come from the global list.
 
@@ -101,10 +102,12 @@ outer gate is on unless `--dry-run` or `--auto`.
 ### 3. Sweep each hall (Durin)
 
 For each root in turn, invoke `/durin` through the Skill tool with `--repo <root>`, the
-resolved gate flag, and `--scope`:
+resolved gate flag, `--scope`, and `--max`:
 
-- **dry-run path** → `/durin --repo <root> --scope <scope> --dry-run`.
-- **otherwise** → `/durin --repo <root> --scope <scope> --auto`.
+- **dry-run path** → `/durin --repo <root> --scope <scope> --max <max> --dry-run`.
+- **otherwise** → `/durin --repo <root> --scope <scope> --max <max> --auto`.
+
+`<max>` is the `--max` value given to Moria, or 3 when absent.
 
 Use the Skill tool with `skill: durin`, `args: "--repo <root> ..."`. Each Durin runs
 unattended (`--auto`) or read-only (`--dry-run`) — its own outer gate never prompts,
@@ -117,7 +120,7 @@ A Durin-side error or abort on one root does not halt Moria — record the row a
 on to the next.
 
 Each Durin sends its own worklog entry for its repo (its step 7), so a sweep leaves one
-entry per mended hall, each labelled with that repo's basename. Moria sends none —
+entry per mended hall, each labelled with that repo's basename and its category (`work` or `personal`, from the work root). Moria sends none —
 a second entry over the same work would only duplicate it.
 
 ### 4. Aggregate the report and verdict
@@ -127,27 +130,43 @@ Print one block:
 ```
 Moria — sweep of <N> hall(s) — scope <mine|all>
 
-| # | Repo       | Forge  | Outcome                              |
-|---|------------|--------|--------------------------------------|
-| 1 | metis_app  | github | forged 3/3 across 2 PR               |
-| 2 | metis_core | gitlab | quiet — no unaddressed comments      |
-| 3 | skadi      | —      | error — <path> is no git tree        |
+| # | Repo       | Forge  | Outcome                                                                      |
+|---|------------|--------|------------------------------------------------------------------------------|
+| 1 | metis_app  | github | Total: 2 PR/MR(s) — 2 fully forged, 0 partial, 0 aborted, 0 failed, 0 skipped, 0 errors. |
+| 2 | metis_core | gitlab | quiet — no unaddressed comments                                              |
+| 3 | skadi      | —      | error — <path> is no git tree                                                |
 
 Total: <N> repo(s) — <x> mended, <y> quiet, <z> error.
+Not moving: <repo> <PR> <outcome>, …   (omit when no row qualifies)
+Errors: <z> hall(s) — <repo>, …        (omit when no hall errored)
+Kept workspaces:                         (omit when no Durin listed any)
+- <repo> <path> (<PR>, <outcome>)
 
-Moria — STIRRED   (or)   Moria — QUIET
+Moria — STIRRED   (or)   Moria — QUIET   (or)   Moria — ERROR
 ```
 
-Decide the verdict:
+The Outcome cell is the hall's Durin `Total:` line, copied as-is. When Durin stopped
+before a report, the cell is `quiet — <Durin's stop message>` for an empty road or a
+manifest with no rows, else `error — <message>`. A hall is **mended** when at least one
+of its rows is `forged N/N` or `forged M/N`. `Kept workspaces:` copies every path from
+each Durin's `Kept workspaces:` block.
 
-- **STIRRED** if any repo's Durin landed a commit — any per-URL outcome `forged N/N`,
-  `forged M/N`, `verify-failed`, `weigh-failed`, or `push-failed` on any PR/MR in any
-  hall.
-- **QUIET** if every hall was quiet — no unaddressed comments anywhere, or only
-  `dry-run` / `error` rows with no commit landed.
+A hall **errors** when its Durin stopped without its aggregate report (no git tree,
+no known forge, list-hook failure) or every per-URL row in its report is `error`.
+`Not moving:` names each per-URL `aborted`, `scope-miss`, `verify-failed`,
+`weigh-failed`, `push-failed`, `narvi-stopped`, `held`, or `error` row from a hall that
+did not error.
 
-The verdict line is the contract an adaptive watcher reads to set its streak. Always
-emit exactly one of the two tokens.
+Decide the verdict by the **Stir rule** in `anduin/SKILL.md`, in precedence order:
+
+- **ERROR** if any hall errored.
+- **STIRRED** if any hall pushed a mend — a per-URL outcome `forged N/N` or
+  `forged M/N`.
+- **QUIET** otherwise — no unaddressed comments, `dry-run` rows, or only the
+  repeat-failure rows named on `Not moving:`.
+
+The verdict line is the contract an adaptive watcher reads to set its streak and
+error count. Always emit exactly one of the three tokens.
 
 > **Wrapping in `/amon-sul`.** `/amon-sul moria --auto [--scope mine|all] [--active HH-HH]`
 > rides Moria on the adaptive back-off ladder, reading this verdict line each tick to

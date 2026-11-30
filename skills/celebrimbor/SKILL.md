@@ -1,6 +1,6 @@
 ---
 name: celebrimbor
-description: Use when the user runs /celebrimbor <tracker> <project> [--filter <id-or-jql>] [--ticket <id>] [--base <branch>] [--ready] [--dry-run] [--confirm]. Forges an approved counsel into code: branches off the project's base, dispatches the smith subagent to implement Erestor's Steps, opens a draft PR/MR via the forge hook, and posts [GWAITH] on the ticket. Single-shot — one ticket per invocation.
+description: Use when the user runs /celebrimbor <tracker> <project> [--filter <id-or-jql>] [--ticket <id>] [--base <branch>] [--ready] [--dry-run] [--confirm] [--auto]. Forges an approved counsel into code: branches off the project's base, dispatches the smith subagent to implement Erestor's Steps, opens a draft PR/MR via the forge hook, and posts [GWAITH] on the ticket. Single-shot — one ticket per invocation.
 purpose: Forges an approved counsel into a branch, implementation, and draft PR/MR for one ticket.
 user_invocable: true
 stage: forge
@@ -19,7 +19,7 @@ Celebrimbor was the master smith of Eregion, lord of the Gwaith-i-Mírdain, who 
 
 ## Argument parsing
 
-`/celebrimbor <tracker> <project> [--filter <filter>] [--ticket <id>] [--base <branch>] [--ready] [--dry-run] [--confirm]`
+`/celebrimbor <tracker> <project> [--filter <filter>] [--ticket <id>] [--base <branch>] [--ready] [--dry-run] [--confirm] [--auto]`
 
 | Argument | Required | Meaning |
 |---|---|---|
@@ -31,6 +31,7 @@ Celebrimbor was the master smith of Eregion, lord of the Gwaith-i-Mírdain, who 
 | `--ready` | no | Open PR/MR as ready-for-review (default: draft) |
 | `--dry-run` | no | Plan everything; never push, never open, never post |
 | `--confirm` | no | Ask once before opening the PR/MR |
+| `--auto` | no | Unattended (`--auto`), passed by `/aule --auto`: never call AskUserQuestion — a missing `repo_routing.md`, `forge_routing.md` or `base_branch.md` entry stops this ticket before any write with `error — missing <key> in <file>; run once attended to seed it`, and a missing `forged=` key skips the state transition with `state unmapped — missing forged= in state_mapping.md; run once attended to seed it` in the report. |
 | `--skeleton` | no | Carve the skeleton rung (stubs + diagram PNG + `[SKELETON]` comment) and stop. Does not forge code or open a PR. |
 
 *If `--ticket` is set, `--filter` is ignored. Otherwise `--filter` follows the same resolution order as Glorfindel: explicit > `default_filters.md` > error.
@@ -40,9 +41,9 @@ Celebrimbor was the master smith of Eregion, lord of the Gwaith-i-Mírdain, who 
 | Concern | Memory file | Key | Resolution if missing |
 |---|---|---|---|
 | Tracker | `tracker_routing.md` | project prefix | Existing council hybrid dispatch |
-| Repo path | `repo_routing.md` | `<tracker>:<project>` | AskUserQuestion, save |
-| Forge | `forge_routing.md` | `<tracker>:<project>` | AskUserQuestion (`github` / `gitlab`), save |
-| Base branch | `base_branch.md` | repo path | AskUserQuestion (default options: `master`, `main`), save |
+| Repo path | `repo_routing.md` | `<tracker>:<project>` | AskUserQuestion, save (under `--auto`: stop the ticket, see `--auto`) |
+| Forge | `forge_routing.md` | `<tracker>:<project>` | AskUserQuestion (`github` / `gitlab`), save (under `--auto`: stop the ticket) |
+| Base branch | `base_branch.md` | repo path | AskUserQuestion (default options: `master`, `main`), save (under `--auto`: stop the ticket) |
 | State mapping | `state_mapping.md` | `<tracker>:<project>` | Lazy bootstrap on the `forged` key — see "State transition" below |
 
 `forge_routing.md` shape:
@@ -231,7 +232,7 @@ gate below.
 **Forge gate.** A ticket qualifies iff *all* of:
 
 1. The thread contains at least one `[COUNSEL vN]` (or alias `[PLAN vN]`) from the bot.
-2. A verdict token `[FORTH]` (or alias `[APPROVE]`) appears in non-bot comments somewhere in the thread.
+2. A non-bot comment carrying the verdict token `[FORTH]` (or alias `[APPROVE]`) was created after the latest bot `[COUNSEL vN]` / `[PLAN vN]`. A `[FORTH]` that predates the latest counsel approved an earlier version and does not count.
 3. The thread does **not** contain `[GWAITH]` / `[FORGED]` / `[SHIPPED]` from the bot anywhere — already forged, leave it alone.
 4. **Jira skeleton road.** If the thread carries a `[SKELETON]`, the ticket took the
    opt-in skeleton rung, and only its own approval forges: `council-jira-fetch.sh
@@ -394,7 +395,7 @@ c. **State transition (forged).** After `[GWAITH]` is on the ticket, look up the
 
 **Resolved guard.** Before calling the hook, check the ticket's current state via the fetch hook and inspect the tracker's own resolution flag:
 - **YouTrack**: parse `resolved` (boolean) from the ticket JSON. If `true`, skip the transition and note in the report: `"skipped forged transition — ticket already in resolved state <state-name>; not overriding a hand-resolved ticket."` Do not treat this as an error.
-- **Jira**: fetch `fields.status.statusCategory.key` from the issue. If `"done"`, skip with the same note.
+- **Jira**: read `.status.category` from the fetch hook's JSON (the status category key). If `"done"`, skip with the same note.
 
 If the ticket is not yet resolved, proceed:
 

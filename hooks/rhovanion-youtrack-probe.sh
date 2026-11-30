@@ -15,6 +15,9 @@
 # PAGE_SIZE issues moved, and saturates at PAGE_SIZE when more did — either way
 # the gate reads "> 0 means ride". A saturated page means the project is busy
 # and will ride regardless, so the lost precision costs nothing.
+#
+# The cursor test runs here on `updated`, which YouTrack returns as epoch ms,
+# so no timezone enters (unlike a date string in a query).
 
 set -euo pipefail
 export LC_ALL=C.UTF-8

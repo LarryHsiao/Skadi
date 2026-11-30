@@ -423,7 +423,8 @@ graph TD
         <b>sequential by construction</b> so the two never contend. It prints
         one combined report closing in a plain
         <span class="name">STIRRED</span> /
-        <span class="name">QUIET</span> verdict. The forge runs
+        <span class="name">QUIET</span> /
+        <span class="name">ERROR</span> verdict. The forge runs
         <b>unattended by default</b> (<span class="name">--auto --max 3</span>)
         — there is no <span class="name">--auto</span> to type; pass
         <span class="name">--dry-run</span> (forge nothing) or
@@ -436,7 +437,8 @@ graph TD
         cheap movement probe, so a quiet project costs one tracker query rather
         than a whole pipeline. It rides projects sequentially, so no two
         contend, and closes in the same <span class="name">STIRRED</span> /
-        <span class="name">QUIET</span>
+        <span class="name">QUIET</span> /
+        <span class="name">ERROR</span>
         verdict.
       </p>
 
@@ -458,8 +460,10 @@ graph TD
     R["/amon-sul anduin …<br/>runs one /anduin pass"] --> Q{"Did the road<br/>stir?"}
     Q -->|STIRRED| T["streak = 0<br/>watch closely"]
     Q -->|QUIET| C["streak + 1<br/>let the wait climb"]
+    Q -->|ERROR| E["errors + 1<br/>two in a row: notify, stop"]
     T --> W["ScheduleWakeup<br/>arm the next ride"]
     C --> W
+    E --> W
     W -. next tick .-> R
 
     O["Off-hours wake<br/>(outside --active window)"] -. skip the ride,<br/>freeze the streak .-> W
