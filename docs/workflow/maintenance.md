@@ -122,6 +122,13 @@ what is genuinely read-on-demand.
     rubric's own denominator was mended three times in that window, and its
     criterion says plainly that such mending lifts a rate with no change in
     conduct. Re-run this correlation before leaning on it; it is a dated claim.
+  - Since 2026-12-01 each pulse run records the weight itself in
+    `~/.skadi/pulse/history.jsonl` — `weight.alwaysLoaded` for this set, and
+    `weight.reminders` for what the `*-reminder.sh` hooks add to each prompt —
+    and the dashboard prints both beneath the headline with the change since
+    the first run that recorded them. Read the series from there rather than
+    rebuilding it from git. First recorded: 74,451 characters always-loaded,
+    past the smell test below, and about 4,845 per prompt in reminders.
 - **~45,000 characters is a smell test, not a limit.** Past it, read the file
   and ask which rules have stopped earning their weight. The previous ~35,000
   was not derived from anything: it was the size on the day it was written

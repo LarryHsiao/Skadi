@@ -32,8 +32,16 @@ SECONDS_PER_DAY = 86400
 # cannot discriminate, since a real gate is rendered inside fences too. Such a
 # gate draws no reply and the judge marks it abandoned, which is excluded from
 # the rate, so the cost is a slightly padded abandoned count, not a wrong rate.
-GAUGE_RE = re.compile(r"Size (?:▰▱▱|▰▰▱|▰▰▰) +(?:minimum|medium|heavy)")
+# The one group captures the tier word, which the size cut files a gate or a
+# task segment under (see _opening_size).
+GAUGE_RE = re.compile(r"Size (?:▰▱▱|▰▰▱|▰▰▰) +(minimum|medium|heavy)")
 REMINDER_RE = re.compile(r"Size ▰▱▱\|▰▰▱\|▰▰▰")
+
+# The size bucket for a task segment no gauge stood before. It is a finding,
+# not a missing value: the runs were read and no gauge was there. SIZE_ORDER is
+# the order the page prints the cells in, smallest tier first.
+UNGAUGED = "ungauged"
+SIZE_ORDER = ("minimum", "medium", "heavy", UNGAUGED)
 
 # The three Compliance Review patterns below ask three different questions and
 # so keep three different verdict sets — per universal.md, look-alikes bearing
@@ -399,18 +407,21 @@ def _picked_option(turns, i):
 
 
 def _gate_sites(turns):
-    """Every gate the assistant rendered, as {key, gauge, reply, model, date}.
-    One site per assistant turn bearing a filled gauge. `reply` is what answered
-    it — the option the user picked, or failing that the next prompt they typed —
-    and is what the judge weighs; `date` is the session's own date, so the rate
-    can be cut by when the gate happened rather than when the pulse ran."""
+    """Every gate the assistant rendered, as {key, gauge, size, reply, model,
+    date}. One site per assistant turn bearing a filled gauge. `reply` is what
+    answered it — the option the user picked, or failing that the next prompt
+    they typed — and is what the judge weighs; `date` is the session's own date,
+    so the rate can be cut by when the gate happened rather than when the pulse
+    ran; `size` is the tier the gauge itself names."""
     sites = []
     for i, turn in enumerate(turns):
-        if turn["type"] != "assistant" or not GAUGE_RE.search(turn["text"]):
+        gauge = GAUGE_RE.search(turn["text"]) if turn["type"] == "assistant" else None
+        if not gauge:
             continue
         sites.append({
             "key": "%s:%d" % (turn.get("session", ""), i),
             "gauge": turn["text"].strip(),
+            "size": gauge.group(1),
             "reply": _picked_option(turns, i) or _reply_after(turns, i),
             "model": _real_model(turn.get("model")),
             "effort": turn.get("effort"),
@@ -494,19 +505,24 @@ def _new_cuts():
     The three pairwise buckets (modelEffort, modelDate, effortDate) ride beside
     the three singles — composed from the same instance at the same tally, not
     recomputed from a second pass, so a page that wants "Sonnet 5 in the last
-    7 days" already has the cell rather than needing a new scan to build it."""
-    return {"model": {}, "effort": {}, "date": {},
+    7 days" already has the cell rather than needing a new scan to build it.
+    size stands alone: no pair is composed with it, so the page prints it for
+    the whole scan and says so when another cut is selected."""
+    return {"model": {}, "effort": {}, "date": {}, "size": {},
             "modelEffort": {}, "modelDate": {}, "effortDate": {}}
 
 
-def _bump_cuts(cuts, model, effort, date, complied):
+def _bump_cuts(cuts, model, effort, date, complied, size=None):
     """Tally one instance against every cut at once — the three singles and the
     three pairs composed from them. A pair needs both its keys present; if
     either is None the pair is dropped the same way a single None key is,
-    rather than filed under a half-known composite."""
+    rather than filed under a half-known composite. size is passed only by the
+    scorers that know which gauge opened the instance (see _opening_size); the
+    rest leave it None and their rows carry no size cell."""
     _bump_cut(cuts["model"], model, complied)
     _bump_cut(cuts["effort"], effort, complied)
     _bump_cut(cuts["date"], date, complied)
+    _bump_cut(cuts["size"], size, complied)
     _bump_cut(cuts["modelEffort"], _pair(model, effort), complied)
     _bump_cut(cuts["modelDate"], _pair(model, date), complied)
     _bump_cut(cuts["effortDate"], _pair(effort, date), complied)
@@ -524,10 +540,10 @@ def _run_date(run):
     return None
 
 
-def _bump_run(cuts, run, complied):
+def _bump_run(cuts, run, complied, size=None):
     """_bump_cuts for the scorers that hold the run itself, rather than a model
     already lifted out of a gate site or a cached verdict record."""
-    _bump_cuts(cuts, _run_model(run), _run_effort(run), _run_date(run), complied)
+    _bump_cuts(cuts, _run_model(run), _run_effort(run), _run_date(run), complied, size)
 
 
 def score_workflow(turns, entry):
@@ -807,7 +823,7 @@ def score_verify(turns, entry):
     applied = 0
     complied = 0
     cuts = _new_cuts()
-    for seg in _task_segments(_prompt_runs(turns, entry.get("since", ""))):
+    for seg, size in _sized_segments(_prompt_runs(turns, entry.get("since", ""))):
         seg_turns = _segment_turns(seg)
         verdict, model, _ = _first_check_run(seg_turns, match_re, exclude_re)
         if verdict is None:
@@ -818,7 +834,7 @@ def score_verify(turns, entry):
         # The model is the one that ran the check; the effort and the day are
         # the segment's, which _run_effort leaves None unless the whole
         # segment agrees.
-        _bump_cuts(cuts, model, _run_effort(seg_turns), _run_date(seg_turns), verdict)
+        _bump_cuts(cuts, model, _run_effort(seg_turns), _run_date(seg_turns), verdict, size)
     return applied, complied, cuts
 
 
@@ -884,6 +900,19 @@ def _is_scratch(path):
     """Whether a written path lies under a scratch root (_SCRATCH_PATH_RE).
     An unknown path ('') is not scratch: nothing shows it was."""
     return bool(path) and bool(_SCRATCH_PATH_RE.search(path.replace("\\", "/")))
+
+
+# What a waived review may have authored without the waiver reaching past the
+# cases CLAUDE.md lists for it: prose, then data and configuration. Any other
+# file — one with no extension among them — is counted as code beneath the
+# row, the direction that cannot flatter the waiver.
+_PROSE_OR_DATA_EXTENSIONS = frozenset((
+    ".md", ".mdx", ".txt",
+    ".json", ".yaml", ".yml", ".toml", ".arb", ".csv", ".tsv", ".lock", ".plist", ".xml"))
+
+# The two waiver reasons no rubric pattern names (see _waiver_tally).
+WAIVER_CODE = "code"
+WAIVER_OTHER = "other"
 
 
 def _authors(turn):
@@ -1097,6 +1126,58 @@ def _segment_turns(seg):
     return [t for _, run, _ in seg for t in run]
 
 
+def _last_gauge_size(turns):
+    """The tier of the last gauge an assistant turn among these rendered, or
+    None. A gauge quoted back in a summary reads as a gauge here too, the same
+    known false positive GAUGE_RE names."""
+    size = None
+    for turn in turns:
+        if turn["type"] != "assistant":
+            continue
+        for match in GAUGE_RE.finditer(turn["text"]):
+            size = match.group(1)
+    return size
+
+
+def _opening_size(runs, k):
+    """The size of the nearest gauge standing before the task segment that
+    opens at runs[k], or UNGAUGED.
+
+    Nearest first: the segment's own opening run up to its first mutating turn
+    (a gauge answered by a picked option, or rendered where no wait was owed),
+    then each run before it, back to and including the previous mutating run.
+    The walk stops there because a gauge beyond that run opened earlier work.
+
+    So UNGAUGED mixes three things the transcript cannot tell apart: a later
+    step of a task gauged once at its start, a session that opted out of the
+    gate, and work no gate preceded. The cut shows where a rate differs by
+    size; it does not say why a segment bore no gauge."""
+    head = []
+    for turn in runs[k][1]:
+        if _mutates(turn):
+            break
+        head.append(turn)
+    size = _last_gauge_size(head)
+    j = k - 1
+    while not size and j >= 0:
+        _, run, is_mutating = runs[j]
+        size = _last_gauge_size(run)
+        if is_mutating:
+            break
+        j -= 1
+    return size or UNGAUGED
+
+
+def _sized_segments(runs):
+    """_task_segments(runs), each paired with the size of the gauge that opened
+    it (see _opening_size). _task_segments re-packs its triples, so a segment's
+    opening run is found among `runs` by the identity of its turn list, the
+    idiom _bug_gate_data uses for turns."""
+    position = {id(run): k for k, (_, run, _) in enumerate(runs)}
+    return [(seg, _opening_size(runs, position[id(seg[0][1])]))
+            for seg in _task_segments(runs)]
+
+
 def _segment_closes_pass(seg, review_times):
     """bug-gate's question: did this segment close clean? A PASS marker must
     follow its last mutating turn, AND a Compliance Review agent must have filed
@@ -1257,7 +1338,7 @@ def score_post_gate(turns, entry):
     applied = 0
     complied = 0
     cuts = _new_cuts()
-    for seg in _task_segments(_prompt_runs(turns, since)):
+    for seg, size in _sized_segments(_prompt_runs(turns, since)):
         seg_turns = _segment_turns(seg)
         if not _owes_review(seg_turns):
             continue  # nothing authored — a commit or a mkdir has no diff to weigh
@@ -1267,32 +1348,104 @@ def score_post_gate(turns, entry):
         ok = _segment_reviewed(seg_turns, reviewer_starts)
         if ok:
             complied += 1
-        _bump_run(cuts, seg_turns, ok)
+        _bump_run(cuts, seg_turns, ok, size)
     return applied, complied, cuts
 
 
-def _skipped_reviews(sessions, entry):
-    """Segments whose Compliance Review was explicitly skipped, counted so the
-    row can report them beside the rate rather than hide the exclusion —
-    mirrors _abandoned_gates for plan.accepted. Not folded into
-    score_post_gate's own count: that function excludes these from
-    applied/complied; this counts the population it deliberately leaves out.
-    0 when entry carries no 'skipped' pattern."""
+def _waived_segments(sessions, entry):
+    """Every segment whose Compliance Review was explicitly skipped, as
+    (seg_turns, size), so the row can count them beside the rate and say what
+    they were made of rather than hide the exclusion — mirrors _abandoned_gates
+    for plan.accepted. Not folded into score_post_gate's own walk: that
+    function excludes these from applied/complied; this yields the population
+    it deliberately leaves out. Nothing when entry carries no 'skipped'
+    pattern."""
     if not entry.get("skipped"):
-        return 0
+        return
     verdict_re = re.compile(entry["complied"])
     skipped_re = re.compile(entry["skipped"])
     since = entry.get("since", "")
-    waived = 0
     for turns in sessions:
         reviewer_starts = _reviewer_starts(turns, verdict_re, since)
-        for seg in _task_segments(_prompt_runs(turns, since)):
+        for seg, size in _sized_segments(_prompt_runs(turns, since)):
             seg_turns = _segment_turns(seg)
-            if not _owes_review(seg_turns):
-                continue  # same population score_post_gate bills — see _owes_review
-            if _segment_skipped(seg_turns, skipped_re, reviewer_starts):
-                waived += 1
-    return waived
+            # same population score_post_gate bills — see _owes_review
+            if _owes_review(seg_turns) and _segment_skipped(seg_turns, skipped_re, reviewer_starts):
+                yield seg_turns, size
+
+
+def _waiver_reason(seg_turns, skipped_re):
+    """What a waived segment said for itself: the rest of the line its last
+    rendered SKIPPED marker stands on, '' when it gave none. A marker quoted
+    while talking about the rule is passed over, as _renders_verdict passes
+    it over."""
+    reason = ""
+    for turn in seg_turns:
+        if turn["type"] != "assistant":
+            continue
+        text = turn["text"]
+        for match in skipped_re.finditer(text):
+            quoted = match.start() > 0 and text[match.start() - 1] in _QUOTE_CHARS
+            if not quoted:
+                reason = text[match.end():].split("\n", 1)[0]
+    return reason
+
+
+def _authorship(seg_turns):
+    """(wrote_code, unreadable) for one segment: whether any file it authored
+    for the work is neither prose nor data (_PROSE_OR_DATA_EXTENSIONS), and
+    whether it left no path to read at all — a `sed -i`, or a Codex patch,
+    whose paths ride inside the command text."""
+    paths = [path for turn in seg_turns for path in turn.get("edit_paths", [])
+             if path and not _is_scratch(path)]
+    wrote_code = any(os.path.splitext(path)[1].lower() not in _PROSE_OR_DATA_EXTENSIONS
+                     for path in paths)
+    return wrote_code, not paths
+
+
+def _ranked_reasons(counts, entry):
+    """The reasons that drew a waiver, as [{id, label, labelZh, count}], most
+    used first with ties in the rubric's order. WAIVER_CODE ranks among them;
+    WAIVER_OTHER always stands last, being what is left rather than a reason.
+    The two fallbacks carry no label: the page names them."""
+    listed = [{"id": reason["id"], "label": reason["label"],
+               "labelZh": reason["label_zh"], "count": counts[reason["id"]]}
+              for reason in entry.get("waiver_reasons", []) if counts.get(reason["id"])]
+    if counts.get(WAIVER_CODE):
+        listed.append({"id": WAIVER_CODE, "count": counts[WAIVER_CODE]})
+    ranked = sorted(listed, key=lambda reason: -reason["count"])
+    if counts.get(WAIVER_OTHER):
+        ranked.append({"id": WAIVER_OTHER, "count": counts[WAIVER_OTHER]})
+    return ranked
+
+
+def _waiver_tally(waived, entry):
+    """What the waived segments (see _waived_segments) were made of:
+      - byReason: how they split by the reason each gave. The first of
+        entry['waiver_reasons'] whose pattern matches the reason line names
+        it; one no pattern names is WAIVER_CODE when its segment authored a
+        code file and WAIVER_OTHER when it did not.
+      - authoredCode / unreadable: how many authored a code file, and how
+        many left no path to tell (see _authorship).
+      - bySize: how many each size waived, so the size line can show the
+        waivers its own rate excludes.
+    The reason is a keyword read of one line of prose, so byReason shows what
+    the waiver is being used for; it judges no single waiver."""
+    skipped_re = re.compile(entry["skipped"])
+    patterns = [(reason["id"], re.compile(reason["match"]))
+                for reason in entry.get("waiver_reasons", [])]
+    counts = {}
+    tally = {"authoredCode": 0, "unreadable": 0, "bySize": {}}
+    for seg_turns, size in waived:
+        wrote_code, unreadable = _authorship(seg_turns)
+        tally["authoredCode"] += int(wrote_code)
+        tally["unreadable"] += int(unreadable)
+        tally["bySize"][size] = tally["bySize"].get(size, 0) + 1
+        said = _waiver_reason(seg_turns, skipped_re)
+        named = next((name for name, pattern in patterns if pattern.search(said)), None)
+        reason = named or (WAIVER_CODE if wrote_code else WAIVER_OTHER)
+        counts[reason] = counts.get(reason, 0) + 1
+    return {"byReason": _ranked_reasons(counts, entry), **tally}
 
 
 def _review_transcripts(turns):
@@ -1553,11 +1706,15 @@ def _request_before(turns, index):
 
 def _bug_gate_data(turns, since):
     """One walk over a session's task segments (the same fold _task_segments
-    already gives score_task_shot/score_post_gate — called, not modified, so
-    those two scorers and their tests stay untouched), returning:
-      - completions: [{"key", "summary", "model", "index"}] — every segment
-        that counts as a completion this row can hold responsible for a later
-        bug report, in transcript order. A segment is a completion when an
+    already gives score_task_shot/score_post_gate — called through
+    _sized_segments, not modified, so those two scorers and their tests stay
+    untouched), returning:
+      - completions: [{"key", "summary", "model", "size", "index"}] — every
+        segment that counts as a completion this row can hold responsible for a
+        later bug report, in transcript order. "size" is the opening gauge's
+        tier as every size cut reads it (_opening_size) — a looser join than
+        the one-gate-one-segment pointer below, which decides only whether a
+        gate proposed the segment. A segment is a completion when an
         accepted plan.accepted gate proposed it, or it closed with a
         Compliance Review PASS. "summary" is what the judge is shown to
         identify this completion by: the request the gate proposed where a gate
@@ -1575,9 +1732,10 @@ def _bug_gate_data(turns, since):
     walked with a single index-ordered pointer, so a later segment with no
     fresh gate of its own does not inherit an earlier one just because none
     intervened."""
-    segments = _task_segments(_prompt_runs(turns, since))
-    if not segments:
+    sized = _sized_segments(_prompt_runs(turns, since))
+    if not sized:
         return [], [], 0
+    segments = [seg for seg, _ in sized]
     review_times = _review_times(turns, COMPLIANCE_VERDICT_RE, since)
     flattened = [_segment_turns(seg) for seg in segments]
     idx_of = {id(t): k for k, t in enumerate(turns)}
@@ -1609,7 +1767,8 @@ def _bug_gate_data(turns, since):
             completions.append({"key": key, "summary": proposed or seg[0][0],
                                  "model": _run_model(seg_turns),
                                  "effort": _run_effort(seg_turns),
-                                 "date": _run_date(seg_turns), "index": i})
+                                 "date": _run_date(seg_turns),
+                                 "size": sized[i][1], "index": i})
     return completions, reports, len(segments)
 
 
@@ -1643,7 +1802,7 @@ def score_bug_gate(turns, entry):
         ok = c["key"] not in hit_targets
         if ok:
             complied += 1
-        _bump_cuts(cuts, c["model"], c.get("effort"), c.get("date"), ok)
+        _bump_cuts(cuts, c["model"], c.get("effort"), c.get("date"), ok, c.get("size"))
     return applied, complied, cuts
 
 
@@ -1708,7 +1867,8 @@ def score_plan_gate(turns, entry):
         applied += 1
         if ok:
             complied += 1
-        _bump_cuts(cuts, gate["model"], gate.get("effort"), gate.get("date"), ok)
+        _bump_cuts(cuts, gate["model"], gate.get("effort"), gate.get("date"), ok,
+                   gate.get("size"))
     return applied, complied, cuts
 
 
@@ -2150,11 +2310,13 @@ def apply_rubric(files, rubric):
     workflow-kind items additionally split into direct (top-level, the
     human running the rider by hand) vs sweep (item["sweep"], a /loop- or
     /amon-sul-fired repeat) — see _is_sweep_session. Every ok item also carries
-    byModel/byEffort/byDate (and sweep items carry the same trio under
+    byModel/byEffort/byDate/bySize (and sweep items carry the same four under
     item.sweep), plus the three pairwise cells a composed selection reads —
     byModelEffort, byModelDate, byEffortDate — built from the same tally, not
-    a second pass. Returns (items, models) — models is the full chip roster,
-    see _all_models."""
+    a second pass. A post-gate item whose entry names a 'skipped' pattern also
+    carries the count of its waived segments and their tally under 'waivers'
+    (see _waiver_tally). Returns (items, models) — models is the full chip
+    roster, see _all_models."""
     scorers = {"workflow": score_workflow, "grammar": score_grammar,
                "freeform-gate": score_freeform_gate, "post-gate": score_post_gate,
                "review-verdict": score_review_verdict,
@@ -2212,13 +2374,17 @@ def apply_rubric(files, rubric):
                      # second pass.
                      "byModelEffort": _nested_rated_cut(cuts["modelEffort"]),
                      "byModelDate": _nested_rated_cut(cuts["modelDate"]),
-                     "byEffortDate": _nested_rated_cut(cuts["effortDate"])}
+                     "byEffortDate": _nested_rated_cut(cuts["effortDate"]),
+                     # Empty for a row whose scorer knows no gauge; the page
+                     # then draws no size line beneath it.
+                     "bySize": _rated_cut(cuts["size"])}
             if kind == "workflow":
                 item["sweep"] = {"applied": sweep_applied, "complied": sweep_complied,
                                   "rate": _rate(sweep_applied, sweep_complied),
                                   "byModel": _rated_cut(sweep_cuts["model"]),
                                   "byEffort": _rated_cut(sweep_cuts["effort"]),
                                   "byDate": _rated_cut(sweep_cuts["date"]),
+                                  "bySize": _rated_cut(sweep_cuts["size"]),
                                   "byModelEffort": _nested_rated_cut(sweep_cuts["modelEffort"]),
                                   "byModelDate": _nested_rated_cut(sweep_cuts["modelDate"]),
                                   "byEffortDate": _nested_rated_cut(sweep_cuts["effortDate"])}
@@ -2233,7 +2399,9 @@ def apply_rubric(files, rubric):
             if kind == "bug-gate":
                 item["unattributed"] = _unattributed_bugs(sessions, entry)
             if kind == "post-gate" and entry.get("skipped"):
-                item["skipped"] = _skipped_reviews(sessions, entry)
+                waived = list(_waived_segments(sessions, entry))
+                item["skipped"] = len(waived)
+                item["waivers"] = _waiver_tally(waived, entry)
             if kind == "review-verdict":
                 item["unreviewed"] = _unreviewed_segments(sessions, entry)
             if kind == "review-recovered":
@@ -2280,7 +2448,7 @@ def _prev_overall(history_path):
         return None
 
 
-def write_outputs(items, pulse_dir, board_dir, now_iso, window_days, door):
+def write_outputs(items, pulse_dir, board_dir, now_iso, window_days, door, weight):
     os.makedirs(pulse_dir, exist_ok=True)
     os.makedirs(board_dir, exist_ok=True)
     history_path = os.path.join(pulse_dir, "history.jsonl")
@@ -2288,8 +2456,10 @@ def write_outputs(items, pulse_dir, board_dir, now_iso, window_days, door):
     prev = _prev_overall(history_path)
     delta = (overall - prev) if (overall is not None and prev is not None) else None
     with open(history_path, "a", encoding="utf-8") as fh:
+        # weight is written even when None: a null says this run measured
+        # nothing, where an absent key says an older scanner wrote the line.
         fh.write(json.dumps({"ts": now_iso, "window": window_days,
-                             "overall": overall, "items": items},
+                             "overall": overall, "weight": weight, "items": items},
                             ensure_ascii=False) + "\n")
     snapshot = {
         "channel": "pulse",
@@ -2318,10 +2488,141 @@ def _default_roots():
             for suffix in ("", "-personal", "-work")]
 
 
+# A doc CLAUDE.md loads into every session by naming it with a leading @.
+_AT_REF_RE = re.compile(r"@(docs/[\w./-]+\.md)")
+
+# The name that marks a UserPromptSubmit hook as one that only prints (see
+# _reminder_commands), and how long one may take to answer.
+_REMINDER_SUFFIX = "-reminder.sh"
+REMINDER_TIMEOUT = 20
+
+
+def _read_text(path):
+    """A file's text, or None when it cannot be read."""
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def _always_loaded(root):
+    """Characters a session under this config root loads before any prompt:
+    its CLAUDE.md plus each `@docs/...` file CLAUDE.md names — the set
+    docs/workflow/maintenance.md's compaction rule weighs. None when the root
+    has no CLAUDE.md; a named doc that is missing adds nothing."""
+    claude_md = _read_text(os.path.join(root, "CLAUDE.md"))
+    if claude_md is None:
+        return None
+    docs = (_read_text(os.path.join(root, ref))
+            for ref in sorted(set(_AT_REF_RE.findall(claude_md))))
+    return len(claude_md) + sum(len(doc) for doc in docs if doc is not None)
+
+
+def _unmeasured(why):
+    """None, for a reminder count that could not be taken, with the cause on
+    stderr as _ask_judge leaves its own: the page can only say "not measured",
+    and whoever ran the scan needs to know which hook and why."""
+    print("pulse-scan: reminders unmeasured (%s)" % why, file=sys.stderr)
+    return None
+
+
+def _reminder_commands(root):
+    """The UserPromptSubmit hooks this root's settings.json wires whose script
+    is named *-reminder.sh, as argv lists. The name is the contract: a reminder
+    only prints. The pollers wired beside them (handoff-poll.sh and its kin)
+    consume messages when run, so nothing else is ever executed from here.
+
+    [] when the root has no settings.json, or it wires none: no reminder is a
+    true zero. None when the file is there and does not read as hook settings,
+    since nothing can then be said about what is wired."""
+    path = os.path.join(root, "settings.json")
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, encoding="utf-8") as fh:
+            wired = json.load(fh).get("hooks", {}).get("UserPromptSubmit", [])
+        # `or ""`: an entry with no command, or a null one, is no reminder; a
+        # None handed to shlex.split raises on a new Python and reads stdin on
+        # an old one.
+        commands = [shlex.split(hook.get("command") or "")
+                    for group in wired for hook in group.get("hooks", [])]
+    except (OSError, ValueError, TypeError, AttributeError) as err:
+        return _unmeasured("%s does not read as hook settings: %s" % (path, err))
+    return [argv for argv in commands if argv and argv[0].endswith(_REMINDER_SUFFIX)]
+
+
+def _hook_context(stdout):
+    """What a hook's stdout adds to the prompt, always as text. Output that is
+    not a JSON object is added as it stands. A JSON reply adds only the string
+    it carries as additionalContext — nothing when it carries none, or carries
+    something that is no string."""
+    try:
+        reply = json.loads(stdout)
+    except ValueError:
+        return stdout
+    if not isinstance(reply, dict):
+        return stdout
+    specific = reply.get("hookSpecificOutput")
+    context = specific.get("additionalContext") if isinstance(specific, dict) else None
+    return context if isinstance(context, str) else ""
+
+
+def _reminder_chars(root):
+    """Characters the reminder hooks add to every prompt, measured by running
+    each one (see _reminder_commands) on an empty prompt and counting what it
+    emits (see _hook_context). None — unmeasured, never zero — when the
+    settings do not read, when bash is absent, or when any hook times out or
+    exits non-zero: the sum of the rest would understate the cost without
+    saying so. A hook that exits 0 and prints nothing counts as the zero it
+    is. Each script is handed to bash rather than executed, so a Windows
+    python can start it; that route is untested on Windows."""
+    commands = _reminder_commands(root)
+    if commands is None:
+        return None
+    payload = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": "", "cwd": root})
+    total = 0
+    for argv in commands:
+        script = os.path.basename(argv[0])
+        try:
+            done = subprocess.run(["bash", os.path.expanduser(argv[0])] + argv[1:],
+                                  input=payload, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace",
+                                  timeout=REMINDER_TIMEOUT, cwd=root)
+        except (OSError, ValueError, subprocess.SubprocessError) as err:
+            return _unmeasured("%s: %s" % (script, err))
+        if done.returncode != 0:
+            return _unmeasured("%s exited %d" % (script, done.returncode))
+        total += len(_hook_context(done.stdout))
+    return total
+
+
+def _config_weight(roots):
+    """{alwaysLoaded, reminders} for the heaviest config root, or None when no
+    root carries a CLAUDE.md. Heaviest, because a default root may hold only
+    the stub install.sh leaves beside a profile root, while every full copy is
+    the same bytes; a tie falls to path order, which changes only the folder
+    the reminders are run from — and worklog-reminder.sh names that folder, so
+    the count moves by a few characters with it. Recorded with each run so
+    maintenance.md's question — did the rows fall while the weight rose — can
+    be read from history.jsonl rather than rebuilt from git."""
+    weighed = []
+    for root in roots:
+        root = os.path.expanduser(root)
+        chars = _always_loaded(root)
+        if chars is not None:
+            weighed.append((chars, root))
+    if not weighed:
+        return None
+    chars, root = max(weighed)
+    return {"alwaysLoaded": chars, "reminders": _reminder_chars(root)}
+
+
 def _history_series(pulse_dir):
-    """Every prior run as {ts, overall, items}, in file order — items rides along
-    so the trend can be re-cut by tab/model on the client, not just redraw the
-    one cross-tier number every run was reduced to at the time."""
+    """Every prior run as {ts, overall, items, weight}, in file order — items
+    rides along so the trend can be re-cut by tab/model on the client, not just
+    redraw the one cross-tier number every run was reduced to at the time;
+    weight is None for a run recorded before the scanner measured it."""
     path = os.path.join(pulse_dir, "history.jsonl")
     series = []
     if os.path.exists(path):
@@ -2336,18 +2637,23 @@ def _history_series(pulse_dir):
                     continue
                 if isinstance(rec.get("overall"), (int, float)) and rec.get("ts"):
                     series.append({"ts": rec["ts"], "overall": rec["overall"],
-                                    "items": rec.get("items", [])})
+                                    "items": rec.get("items", []),
+                                    "weight": rec.get("weight")})
     return series
 
 
-def render_dashboard(items, models, efforts, pulse_dir, henneth_dir, now_iso):
-    """A self-contained Henneth page with the scorecard + trend inlined."""
+def render_dashboard(items, models, efforts, pulse_dir, henneth_dir, now_iso, weight):
+    """A self-contained Henneth page with the scorecard + trend inlined. weight
+    is this run's _config_weight, None when none could be measured."""
     series = _history_series(pulse_dir)
     overall = _overall(items)
     if isinstance(overall, (int, float)):
-        series = series + [{"ts": now_iso, "overall": overall, "items": items}]
+        series = series + [{"ts": now_iso, "overall": overall, "items": items,
+                            "weight": weight}]
     data = json.dumps({"items": items, "series": series, "ts": now_iso,
-                       "models": models, "efforts": efforts})
+                       "models": models, "efforts": efforts,
+                       "sizes": list(SIZE_ORDER), "ungauged": UNGAUGED,
+                       "weight": weight})
     html = _PAGE.replace("/*DATA*/", data)
     try:
         os.makedirs(henneth_dir, exist_ok=True)
@@ -2366,10 +2672,13 @@ _PAGE = """<meta charset="utf-8">
 <style>
   body{font-family:ui-sans-serif,system-ui,sans-serif;margin:1.2rem;}
   .kpi{font-size:2.4rem;font-weight:700;}
+  .weight{font-size:.72rem;color:#87795e;margin:.2rem 0 0;}
   .trendlabel{font-size:.7rem;color:#87795e;margin-top:.6rem;}
   table{border-collapse:collapse;width:100%;margin-top:.6rem;font-size:.85rem;}
   th,td{text-align:left;padding:.35rem .5rem;border-bottom:1px solid #cbb89a;}
   th{font-size:.7rem;text-transform:uppercase;letter-spacing:.04em;color:#87795e;}
+  /* the notes beneath a row can run long; they must not squeeze a rate or a count onto two lines */
+  #rows td:nth-child(2),#rows td:nth-child(3){white-space:nowrap;}
   tbody tr:nth-child(even){background:rgba(203,184,154,.12);}
   .tiergroup td{padding-top:.9rem;font-size:.68rem;text-transform:uppercase;letter-spacing:.06em;color:#87795e;border-bottom:1px solid #cbb89a;}
   .badge{font-size:.6rem;text-transform:uppercase;border:1px solid #cbb89a;border-radius:999px;padding:.05rem .4rem;}
@@ -2424,6 +2733,7 @@ _PAGE = """<meta charset="utf-8">
 <div class="cutlegend" id="cutlegend"></div>
 <div class="tabnote" id="tabnote"></div>
 <div class="kpi" id="overall">—</div>
+<div class="weight" id="weight"></div>
 <div class="trendlabel" id="trendlabel">trend, by run date</div>
 <svg id="spark" width="320" height="60"></svg>
 <table>
@@ -2470,6 +2780,14 @@ const STRINGS = {
     reviewWaived: (n) => `${n} segment${n === 1 ? "" : "s"} waived the review with a reasoned SKIPPED — excluded from this rate, neither credited nor penalized.`,
     bugUnattributed: (n) => `${n} bug report${n === 1 ? "" : "s"} named no completion — each still counts its target clean, so this rate reads high by up to that many.`,
     runsUnmeasured: (n) => `${n} run${n === 1 ? "" : "s"} piped their output without 'set -o pipefail', so the exit status read is the pipe's, not the check's — excluded rather than counted as passes.`,
+    bySize: "By size — ", bySizeWholeScan: "By size, whole scan — ",
+    sizes: { ungauged: "no gauge" },
+    sizeCell: (label, rate, complied, applied, waived) => `${label} ${rate} (${complied}/${applied}${waived ? `, ${waived} waived` : ""})`,
+    sizeWaivedOnly: (label, waived) => `${label} (${waived} waived)`,
+    sizeJoin: " · ",
+    waiverReasons: { code: "small code change", other: "other" },
+    waiverLine: (reasons, code, total, unreadable) => `Reasons given: ${reasons}. ${code} of the ${total} authored a code file${unreadable ? `; ${unreadable} left no readable path` : ""}.`,
+    weightLine: (chars, change, since, reminders) => `Always-loaded rules: ${chars} chars${change ? ` (${change} since ${since}, the first run that recorded it)` : ""} · reminders: ${reminders ? `${reminders} chars per prompt` : "not measured"}`,
     day: (n) => `${n} day${n === 1 ? "" : "s"}`,
     gateAria: "Plan acceptance rate by session date, one line per model",
   },
@@ -2503,6 +2821,14 @@ const STRINGS = {
     reviewWaived: (n) => `${n} 個段落以具名理由的 SKIPPED 免除審查——不計入此比率，既不記功亦不記過。`,
     bugUnattributed: (n) => `${n} 筆缺陷回報指不出對應的完成項——它們的目標仍被算作乾淨，因此此比率最多高估這麼多。`,
     runsUnmeasured: (n) => `${n} 次執行把輸出接上管線卻未加 'set -o pipefail'，讀到的結束碼屬於管線而非檢查本身——予以排除，而不是記成通過。`,
+    bySize: "依規模 — ", bySizeWholeScan: "依規模（整段掃描）— ",
+    sizes: { ungauged: "無量表" },
+    sizeCell: (label, rate, complied, applied, waived) => `${label} ${rate}（${complied}/${applied}${waived ? `，${waived} 段免除` : ""}）`,
+    sizeWaivedOnly: (label, waived) => `${label}（${waived} 段免除）`,
+    sizeJoin: "· ",
+    waiverReasons: { code: "小幅程式變更", other: "其他" },
+    waiverLine: (reasons, code, total, unreadable) => `給出的理由：${reasons}。${total} 段中有 ${code} 段著作了程式碼檔案${unreadable ? `；${unreadable} 段沒有可讀的路徑` : ""}。`,
+    weightLine: (chars, change, since, reminders) => `常駐規則：${chars} 字元${change ? `（自 ${since} 首次記錄以來 ${change}）` : " "}· 提醒：${reminders ? `每個 prompt ${reminders} 字元` : "未量測"}`,
     day: (n) => `${n} 天`,
     gateAria: "依 session 日期呈現的計畫接受率，每個模型一條線",
   },
@@ -2543,7 +2869,7 @@ function viewFor(items, tab) {
     if (i.status !== "ok") return i;
     const sw = i.sweep ||
       { applied: 0, complied: 0, rate: null, byModel: {}, byEffort: {}, byDate: {},
-        byModelEffort: {}, byModelDate: {}, byEffortDate: {} };
+        bySize: {}, byModelEffort: {}, byModelDate: {}, byEffortDate: {} };
     // EVERY cut is swapped, not just byModel — the three pairwise cells
     // included. A spread that carried one of them over from the Direct view
     // would leave that chip, or a composed pair touching it, summing the
@@ -2551,7 +2877,8 @@ function viewFor(items, tab) {
     // shows no sign it answered for a different set of sessions.
     return { ...i, rate: sw.rate, applied: sw.applied, complied: sw.complied,
              byModel: sw.byModel || {}, byEffort: sw.byEffort || {},
-             byDate: sw.byDate || {}, byModelEffort: sw.byModelEffort || {},
+             byDate: sw.byDate || {}, bySize: sw.bySize || {},
+             byModelEffort: sw.byModelEffort || {},
              byModelDate: sw.byModelDate || {}, byEffortDate: sw.byEffortDate || {},
              status: sw.applied ? "ok" : "no-sweep" };
   });
@@ -2689,6 +3016,68 @@ function applySelection(items, model, effort, days) {
   if (w) return applyWindow(items, days);
   if (e) return applyEffort(items, effort);
   return applyModel(items, model);
+}
+
+// Every size side by side beneath the row, in DATA.sizes' order: comparing
+// minimum against heavy should cost no clicks, as the gate chart's lines cost
+// none. The cells answer for the whole scan — no size × model, × effort or
+// × window cell was tallied — so when a chip is active the label says so, the
+// way the trend label does under a window. A cell under THIN_N keeps its
+// counts and withholds the rate, the floor applyCut holds.
+//
+// Where the row carries waivers, each cell also names how many its size
+// waived: the rate leaves those out of both sides, so without the count a size
+// that waives a quarter of its segments would read like one that waives none.
+// A size with waivers and no scored segment is drawn by that count alone.
+// Counts are printed as the row's own n column prints them, ungrouped.
+//
+// A row with no gauged cell draws nothing: "no gauge" standing alone is the
+// row's own figure under another name, and leaves nothing to compare.
+function sizeLine(item, cutActive) {
+  const waivedBy = (item.waivers || {}).bySize || {};
+  const cells = (DATA.sizes || [])
+    .map(size => ({ size, cell: (item.bySize || {})[size], waived: waivedBy[size] || 0 }))
+    .filter(c => (c.cell && c.cell.applied) || c.waived);
+  if (!cells.some(c => c.size !== DATA.ungauged)) return "";
+  const parts = cells.map(({ size, cell, waived }) => {
+    const name = S().sizes[size] || size;
+    if (!(cell && cell.applied)) return S().sizeWaivedOnly(name, waived);
+    return S().sizeCell(name, cell.applied < THIN_N ? S().thin : cell.rate + "%",
+      cell.complied, cell.applied, waived);
+  });
+  const label = cutActive ? S().bySizeWholeScan : S().bySize;
+  return `<p class="gnote">${esc(label + parts.join(S().sizeJoin))}</p>`;
+}
+
+// Six- and seven-digit character counts read better grouped; nothing else on
+// the page groups its digits.
+const fmtN = (n) => Number(n).toLocaleString("en-US");
+
+// The config's own weight, beneath the headline: what every session loads
+// before a prompt, and what the reminder hooks add to each one. The change is
+// read against the first run in the series that recorded a weight; when this
+// run is that first there is nothing to compare with, and none is shown. A
+// reminder count the scan could not take reads "not measured", never zero.
+function weightLine() {
+  const now = DATA.weight;
+  if (!now || typeof now.alwaysLoaded !== "number") return "";
+  const first = (DATA.series || []).find(p => p.weight && typeof p.weight.alwaysLoaded === "number");
+  const since = first && first.ts !== DATA.ts ? first : null;
+  const delta = since ? now.alwaysLoaded - since.weight.alwaysLoaded : 0;
+  const change = since ? (delta < 0 ? "-" : "+") + fmtN(Math.abs(delta)) : "";
+  const reminders = typeof now.reminders === "number" ? fmtN(now.reminders) : "";
+  return S().weightLine(fmtN(now.alwaysLoaded), change, since ? since.ts.slice(0, 10) : "", reminders);
+}
+
+// What the waived count above it was made of: the reason each waiver gave,
+// most used first, then how many authored a code file. A reason the rubric
+// names brings its own two labels; the tally's two fallbacks are named here.
+function reasonsLine(item) {
+  const tally = item.waivers;
+  if (!tally || !(tally.byReason || []).length) return "";
+  const name = (r) => (currentLang === "zh" && r.labelZh) || r.label || S().waiverReasons[r.id] || r.id;
+  const reasons = tally.byReason.map(r => `${name(r)} ${r.count}`).join(" · ");
+  return `<p class="gnote">${esc(S().waiverLine(reasons, tally.authoredCode, item.skipped, tally.unreadable))}</p>`;
 }
 
 function overallFor(items, tab, model, effort, days) {
@@ -2879,6 +3268,7 @@ function render(tab, model, effort, days) {
   const rated = items.filter(i => typeof i.rate === "number");
   const overall = rated.length ? Math.round(rated.reduce((a,i)=>a+i.rate,0)/rated.length) : null;
   document.getElementById("overall").textContent = overall == null ? "—" : overall + "%";
+  document.getElementById("weight").textContent = weightLine();
   document.getElementById("trendlabel").textContent =
     `${S().trend} · ${tab === "sweep" ? S().tabSweep : S().tabDirect} · ${days !== "All" ? S().trendWholeScan : effort !== "Overall" ? effort : modelLabel(model)}`;
   renderTrend(tab, model, effort);
@@ -2896,8 +3286,10 @@ function render(tab, model, effort, days) {
     const excluded = i.unreviewed && (i.unreviewed.silent + i.unreviewed.skipped) > 0
       ? `<p class="gnote">${esc(S().reviewExcluded(i.unreviewed.silent, i.unreviewed.skipped))}</p>` : "";
     const waived = i.skipped ? `<p class="gnote">${esc(S().reviewWaived(i.skipped))}</p>` : "";
+    const reasons = reasonsLine(i);
     const unpinned = i.unattributed ? `<p class="gnote">${esc(S().bugUnattributed(i.unattributed))}</p>` : "";
     const unmeasured = i.unmeasured ? `<p class="gnote">${esc(S().runsUnmeasured(i.unmeasured))}</p>` : "";
+    const sizes = sizeLine(i, mSel || eSel || wSel);
     const critRow = i.criterion ? `<tr class="critrow" data-crit="${esc(i.id)}"><td colspan="3"><div class="crit">${criterionHtml(itemCriterion(i))}</div></td></tr>` : "";
     // The rate above obeys the selected chip, as every row does; the chart below
     // still draws every model's line — comparing them costs no clicks — but dims
@@ -2905,7 +3297,7 @@ function render(tab, model, effort, days) {
     const gateRow = i.byDate !== undefined
       ? `<tr class="gaterow"><td colspan="3">${gateChart(i, model)}</td></tr>` : "";
     return `<tr class="${i.status !== "ok" ? "pending" : ""}">
-      <td><code>${esc(i.id)}</code> ${info} ${statusBadge}<br>${esc(itemLabel(i))}${bar}${excluded}${waived}${unpinned}${unmeasured}</td>
+      <td><code>${esc(i.id)}</code> ${info} ${statusBadge}<br>${esc(itemLabel(i))}${bar}${excluded}${waived}${reasons}${unpinned}${unmeasured}${sizes}</td>
       <td>${esc(rate)}</td><td>${esc(n)}</td></tr>${critRow}${gateRow}`;
   };
   document.getElementById("rows").innerHTML = Object.keys(groups).sort((a, b) => tierRank(a) - tierRank(b)).map(t =>
@@ -3032,9 +3424,10 @@ def main():
     henneth_dir = os.environ.get("HENNETH_DIR", os.path.expanduser("~/.skadi/henneth"))
     files = session_files(_default_roots(), WINDOW_DAYS, now.timestamp())
     items, models, efforts = apply_rubric(files, rubric)
-    door = render_dashboard(items, models, efforts, pulse_dir, henneth_dir, now_iso)
+    weight = _config_weight(_default_roots())
+    door = render_dashboard(items, models, efforts, pulse_dir, henneth_dir, now_iso, weight)
     board_door = _copy_dashboard_to_board(henneth_dir, board_dir) if door else None
-    write_outputs(items, pulse_dir, board_dir, now_iso, WINDOW_DAYS, board_door)
+    write_outputs(items, pulse_dir, board_dir, now_iso, WINDOW_DAYS, board_door, weight)
     _regenerate_board_manifest(board_dir)
     overall = _overall(items)
     print("adherence pulse: overall %s%% across %d sessions" %

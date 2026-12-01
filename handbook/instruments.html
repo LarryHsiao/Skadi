@@ -240,10 +240,17 @@
         reading intent rather than keywords. The headline reports a figure
         <b>per tier</b> rather than one average pretending to be certain. Every
         row also carries a <code>byModel</code> split (Opus / Sonnet / Fable) —
-        the cut that answers which model held the rules better. Each run
+        the cut that answers which model held the rules better. Beneath a row
+        the page also prints its rate by task size — <code>minimum</code>,
+        <code>medium</code>, <code>heavy</code>, or no gauge — and, under
+        <code>rule.compliance-review</code>, how the waived reviews divide by
+        the reason each gave. Each run
         appends to <code>~/.skadi/pulse/history.jsonl</code>, so drift or
         improvement over time is readable, and renders both a Henneth dashboard
-        and the board's pulse tile. The rubric file itself is the canon — each
+        and the board's pulse tile. Each line also records the config's own
+        weight — the characters every session loads before a prompt, and what
+        the reminder hooks add to each one — so a falling row can be set
+        beside a growing rulebook. The rubric file itself is the canon — each
         row there carries the fuller ✓/✗ criterion the dashboard unfolds behind
         its ⓘ button.
       </p>
