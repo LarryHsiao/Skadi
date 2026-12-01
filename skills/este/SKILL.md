@@ -241,7 +241,7 @@ own once rendered.
   - On `rule.compliance-review` each cell also names how many segments of that
     size waived the review, because the rate leaves waivers out of both sides.
     Measured 2026-12-01: `minimum` 89% (67/75, 28 waived), `medium` 89% (90/101,
-    7 waived), `heavy` 81% (17/21), no gauge 64% (85/132, 67 waived).
+    7 waived), `heavy` 81% (17/21), no gauge 65% (86/132, 67 waived).
 - **The waived count is split by the reason given.** Beneath
   `rule.compliance-review`'s waived count the page prints how the SKIPPED
   segments divide (`waivers` in the row's JSON): the reason line each gave is
@@ -268,8 +268,10 @@ own once rendered.
   `docs/workflow/maintenance.md`'s compaction rule reads.
   - The reminder count is taken by running each `*-reminder.sh` hook on an
     empty prompt. Only that name is run: the pollers wired beside them consume
-    messages. It reads "not measured" when `bash` is absent, or when any hook
-    times out or exits non-zero — the rest would be a partial sum. It is
+    messages. It reads "not measured" when `settings.json` does not parse, when
+    `bash` is absent, or when any hook times out or exits non-zero — the rest
+    would be a partial sum — and the scan names the cause on stderr. A JSON
+    reply counts only the string it carries as `additionalContext`. It is
     untested on Windows.
   - `worklog-reminder.sh` names the folder it runs in, so the count moves by a
     few characters with the root measured.

@@ -1391,7 +1391,7 @@ def _waiver_reason(seg_turns, skipped_re):
     return reason
 
 
-def _authored_code(seg_turns):
+def _authorship(seg_turns):
     """(wrote_code, unreadable) for one segment: whether any file it authored
     for the work is neither prose nor data (_PROSE_OR_DATA_EXTENSIONS), and
     whether it left no path to read at all — a `sed -i`, or a Codex patch,
@@ -1426,7 +1426,7 @@ def _waiver_tally(waived, entry):
         it; one no pattern names is WAIVER_CODE when its segment authored a
         code file and WAIVER_OTHER when it did not.
       - authoredCode / unreadable: how many authored a code file, and how
-        many left no path to tell (see _authored_code).
+        many left no path to tell (see _authorship).
       - bySize: how many each size waived, so the size line can show the
         waivers its own rate excludes.
     The reason is a keyword read of one line of prose, so byReason shows what
@@ -1437,7 +1437,7 @@ def _waiver_tally(waived, entry):
     counts = {}
     tally = {"authoredCode": 0, "unreadable": 0, "bySize": {}}
     for seg_turns, size in waived:
-        wrote_code, unreadable = _authored_code(seg_turns)
+        wrote_code, unreadable = _authorship(seg_turns)
         tally["authoredCode"] += int(wrote_code)
         tally["unreadable"] += int(unreadable)
         tally["bySize"][size] = tally["bySize"].get(size, 0) + 1
@@ -2310,11 +2310,13 @@ def apply_rubric(files, rubric):
     workflow-kind items additionally split into direct (top-level, the
     human running the rider by hand) vs sweep (item["sweep"], a /loop- or
     /amon-sul-fired repeat) — see _is_sweep_session. Every ok item also carries
-    byModel/byEffort/byDate (and sweep items carry the same trio under
+    byModel/byEffort/byDate/bySize (and sweep items carry the same four under
     item.sweep), plus the three pairwise cells a composed selection reads —
     byModelEffort, byModelDate, byEffortDate — built from the same tally, not
-    a second pass. Returns (items, models) — models is the full chip roster,
-    see _all_models."""
+    a second pass. A post-gate item whose entry names a 'skipped' pattern also
+    carries the count of its waived segments and their tally under 'waivers'
+    (see _waiver_tally). Returns (items, models) — models is the full chip
+    roster, see _all_models."""
     scorers = {"workflow": score_workflow, "grammar": score_grammar,
                "freeform-gate": score_freeform_gate, "post-gate": score_post_gate,
                "review-verdict": score_review_verdict,
@@ -2517,49 +2519,80 @@ def _always_loaded(root):
     return len(claude_md) + sum(len(doc) for doc in docs if doc is not None)
 
 
+def _unmeasured(why):
+    """None, for a reminder count that could not be taken, with the cause on
+    stderr as _ask_judge leaves its own: the page can only say "not measured",
+    and whoever ran the scan needs to know which hook and why."""
+    print("pulse-scan: reminders unmeasured (%s)" % why, file=sys.stderr)
+    return None
+
+
 def _reminder_commands(root):
     """The UserPromptSubmit hooks this root's settings.json wires whose script
     is named *-reminder.sh, as argv lists. The name is the contract: a reminder
     only prints. The pollers wired beside them (handoff-poll.sh and its kin)
-    consume messages when run, so nothing else is ever executed from here."""
-    try:
-        with open(os.path.join(root, "settings.json"), encoding="utf-8") as fh:
-            groups = json.load(fh)["hooks"]["UserPromptSubmit"]
-        commands = [shlex.split(hook["command"]) for group in groups for hook in group["hooks"]]
-    except (OSError, ValueError, KeyError, TypeError):
+    consume messages when run, so nothing else is ever executed from here.
+
+    [] when the root has no settings.json, or it wires none: no reminder is a
+    true zero. None when the file is there and does not read as hook settings,
+    since nothing can then be said about what is wired."""
+    path = os.path.join(root, "settings.json")
+    if not os.path.exists(path):
         return []
+    try:
+        with open(path, encoding="utf-8") as fh:
+            wired = json.load(fh).get("hooks", {}).get("UserPromptSubmit", [])
+        # `or ""`: an entry with no command, or a null one, is no reminder; a
+        # None handed to shlex.split raises on a new Python and reads stdin on
+        # an old one.
+        commands = [shlex.split(hook.get("command") or "")
+                    for group in wired for hook in group.get("hooks", [])]
+    except (OSError, ValueError, TypeError, AttributeError) as err:
+        return _unmeasured("%s does not read as hook settings: %s" % (path, err))
     return [argv for argv in commands if argv and argv[0].endswith(_REMINDER_SUFFIX)]
 
 
 def _hook_context(stdout):
-    """What a hook's stdout adds to the prompt: the additionalContext of a JSON
-    reply, else the text itself."""
+    """What a hook's stdout adds to the prompt, always as text. Output that is
+    not a JSON object is added as it stands. A JSON reply adds only the string
+    it carries as additionalContext — nothing when it carries none, or carries
+    something that is no string."""
     try:
-        return json.loads(stdout)["hookSpecificOutput"]["additionalContext"]
-    except (ValueError, KeyError, TypeError):
+        reply = json.loads(stdout)
+    except ValueError:
         return stdout
+    if not isinstance(reply, dict):
+        return stdout
+    specific = reply.get("hookSpecificOutput")
+    context = specific.get("additionalContext") if isinstance(specific, dict) else None
+    return context if isinstance(context, str) else ""
 
 
 def _reminder_chars(root):
     """Characters the reminder hooks add to every prompt, measured by running
     each one (see _reminder_commands) on an empty prompt and counting what it
-    emits. None — unmeasured, never zero — when bash is absent, or when any
-    hook times out or exits non-zero: the sum of the rest would understate the
-    cost without saying so. A hook that exits 0 and prints nothing counts as
-    the zero it is. Each script is handed to bash rather than executed, so a
-    Windows python can start it; that route is untested on Windows."""
+    emits (see _hook_context). None — unmeasured, never zero — when the
+    settings do not read, when bash is absent, or when any hook times out or
+    exits non-zero: the sum of the rest would understate the cost without
+    saying so. A hook that exits 0 and prints nothing counts as the zero it
+    is. Each script is handed to bash rather than executed, so a Windows
+    python can start it; that route is untested on Windows."""
+    commands = _reminder_commands(root)
+    if commands is None:
+        return None
     payload = json.dumps({"hook_event_name": "UserPromptSubmit", "prompt": "", "cwd": root})
     total = 0
-    for argv in _reminder_commands(root):
+    for argv in commands:
+        script = os.path.basename(argv[0])
         try:
             done = subprocess.run(["bash", os.path.expanduser(argv[0])] + argv[1:],
                                   input=payload, capture_output=True, text=True,
                                   encoding="utf-8", errors="replace",
                                   timeout=REMINDER_TIMEOUT, cwd=root)
-        except (OSError, subprocess.SubprocessError):
-            return None
+        except (OSError, ValueError, subprocess.SubprocessError) as err:
+            return _unmeasured("%s: %s" % (script, err))
         if done.returncode != 0:
-            return None
+            return _unmeasured("%s exited %d" % (script, done.returncode))
         total += len(_hook_context(done.stdout))
     return total
 

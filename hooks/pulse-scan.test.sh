@@ -3614,7 +3614,9 @@ check "a SubagentHandback report carries the verdict; one without the marker rea
 
 # ── 82 · a segment takes the size of the nearest gauge standing before it:
 #         the run before (medium), none past an earlier mutation (ungauged), its
-#         own run before the first edit (minimum), two read-only runs back (heavy) ──
+#         own run before the first edit (minimum), two read-only runs back (heavy),
+#         and inside the previous mutating run itself, where the later of two
+#         gauges is the one that stands (minimum) ──
 d=$(tmpdir)
 cat >"$d/sizes.jsonl" <<'JSON'
 {"type":"user","timestamp":"2026-07-20T10:00:00Z","message":{"content":"add a retry to the fetch"}}
@@ -3635,8 +3637,11 @@ cat >"$d/sizes.jsonl" <<'JSON'
 {"type":"assistant","timestamp":"2026-07-20T10:06:05Z","message":{"content":[{"type":"text","text":"It reaches every reader."}]}}
 {"type":"user","timestamp":"2026-07-20T10:07:00Z","message":{"content":"fine, go"}}
 {"type":"assistant","timestamp":"2026-07-20T10:07:05Z","message":{"content":[{"type":"tool_use","id":"t4","name":"Edit","input":{"file_path":"/repo/cache.py"}}]}}
+{"type":"assistant","timestamp":"2026-07-20T10:07:30Z","message":{"content":[{"type":"text","text":"Done.\nCompliance Review: PASS\nTwo roads from here:\nSize ▰▰▰ heavy — the first idea\nSize ▰▱▱ minimum — the second, smaller one"}]}}
+{"type":"user","timestamp":"2026-07-20T10:08:00Z","message":{"content":"do the second"}}
+{"type":"assistant","timestamp":"2026-07-20T10:08:05Z","message":{"content":[{"type":"tool_use","id":"t5","name":"Edit","input":{"file_path":"/repo/cache.py"}}]}}
 JSON
-expected_opening="medium/ungauged/minimum/heavy"
+expected_opening="medium/ungauged/minimum/heavy/minimum"
 actual_opening=$(python3 - "$SCAN" "$d/sizes.jsonl" <<'PY'
 import importlib.util as u, sys
 spec = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(spec); spec.loader.exec_module(m)
@@ -3647,9 +3652,9 @@ PY
 check "a segment takes the size of the nearest gauge before it, or reads ungauged" "$expected_opening" "$actual_opening"
 
 # ── 83 · the post-gate scorer tallies each segment against its size: the one
-#         reviewed segment is the medium one, the three silent ones keep theirs ──
+#         reviewed segment is the medium one, the four silent ones keep theirs ──
 reviewer "$d/sizes.jsonl" "2026-07-20T10:01:20Z"
-expected_sizecut="heavy:0/1 medium:1/1 minimum:0/1 ungauged:0/1"
+expected_sizecut="heavy:0/1 medium:1/1 minimum:0/2 ungauged:0/1"
 actual_sizecut=$(python3 - "$SCAN" "$COMPLIANCE_ENTRY" "$d/sizes.jsonl" <<'PY'
 import importlib.util as u, sys, json
 spec = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(spec); spec.loader.exec_module(m)
@@ -3661,7 +3666,9 @@ PY
 check "post-gate scorer cuts its segments by the size that opened them" "$expected_sizecut" "$actual_sizecut"
 
 # ── 84 · bySize reaches the row's JSON through the engine, and the page is
-#         handed the size order and the function that draws the line ──
+#         handed the size order and the function that draws the line. The three
+#         lines' call sites are pinned too: the page has no DOM harness, so a
+#         dropped call or a constant chip flag would otherwise pass unseen ──
 pulse=$(tmpdir); board=$(tmpdir); hen=$(tmpdir)
 mkdir -p "$d/root/projects/p"
 cp "$d/sizes.jsonl" "$d/root/projects/p/sizes.jsonl"
@@ -3674,19 +3681,22 @@ cat >"$SIZE_RUBRIC" <<'JSON'
   "denom": "segments", "criterion": "stub"}]
 JSON
 PULSE_ROOTS="$d/root" PULSE_DIR="$pulse" BOARD_DIR="$board" HENNETH_DIR="$hen" PULSE_RUBRIC="$SIZE_RUBRIC" python3 "$SCAN" >/dev/null 2>&1
-expected_sizejson="medium=100 ungauged=0 heavy=0 minimum=0|yes|yes"
+expected_sizejson="medium=100 ungauged=0 heavy=0 minimum=0|yes|yes|yes"
 actual_sizejson=$(python3 - "$board/pulse.json" "$hen/adherence-pulse.html" <<'PY'
 import json, sys
 snap = json.load(open(sys.argv[1], encoding="utf-8"))
 cut = snap["items"][0].get("bySize", {})
 page = open(sys.argv[2], encoding="utf-8").read()
-print("%s|%s|%s" % (
+wired = ("sizeLine(i, mSel || eSel || wSel)", "reasonsLine(i)",
+         'document.getElementById("weight").textContent = weightLine()')
+print("%s|%s|%s|%s" % (
     " ".join("%s=%s" % (size, cut.get(size, {}).get("rate")) for size in ("medium", "ungauged", "heavy", "minimum")),
     "yes" if '"sizes": ["minimum", "medium", "heavy", "ungauged"], "ungauged": "ungauged"' in page else "no",
-    "yes" if "function sizeLine(" in page else "no"))
+    "yes" if "function sizeLine(" in page else "no",
+    "yes" if all(call in page for call in wired) else "no"))
 PY
 )
-check "bySize reaches the row's JSON; the page carries the size order and sizeLine" "$expected_sizejson" "$actual_sizejson"
+check "bySize reaches the row's JSON; the page carries the size order, sizeLine, and the three call sites" "$expected_sizejson" "$actual_sizejson"
 
 # ── 85 · sizeLine draws every size side by side in the page's own order: a
 #         cell under the thin floor prints its counts without a rate, an active
@@ -3831,7 +3841,10 @@ check "bug-gate files each completion under the size that opened it" "$expected_
 # ── 89 · the waivers split by the reason each gave, read against the live
 #         rubric's patterns in their own order. A reason no pattern names falls
 #         to `code` when the segment authored a code file and to `other` when
-#         it did not; a segment authored through `sed -i` leaves no path to read ──
+#         it did not; a segment authored through `sed -i` leaves no path to read.
+#         A marker quoted in backticks after the real one does not replace its
+#         reason, a scratch write beside a doc edit is no code, `code` ranks by
+#         its count and `other` stands last however many it holds ──
 d=$(tmpdir)
 cat >"$d/waive.jsonl" <<'JSON'
 {"type":"user","timestamp":"2026-07-20T10:00:00Z","message":{"content":"fix the readme typo"}}
@@ -3841,7 +3854,7 @@ cat >"$d/waive.jsonl" <<'JSON'
 {"type":"assistant","timestamp":"2026-07-20T10:00:40Z","message":{"content":[{"type":"text","text":"Fixed.\nCompliance Review: SKIPPED (reason: one-line wording correction in a README)"}]}}
 {"type":"user","timestamp":"2026-07-20T10:01:00Z","message":{"content":"also the release note"}}
 {"type":"assistant","timestamp":"2026-07-20T10:01:05Z","message":{"content":[{"type":"tool_use","id":"e2","name":"Edit","input":{"file_path":"/repo/docs/notes.md"}}]}}
-{"type":"assistant","timestamp":"2026-07-20T10:01:10Z","message":{"content":[{"type":"text","text":"Done.\nCompliance Review: SKIPPED (reason: doc-only addition, no logic)"}]}}
+{"type":"assistant","timestamp":"2026-07-20T10:01:10Z","message":{"content":[{"type":"text","text":"Done.\nCompliance Review: SKIPPED (reason: doc-only addition, no logic)\nThe rule's own example reads `Compliance Review: SKIPPED (reason: step 2 of 7 only)`."}]}}
 {"type":"user","timestamp":"2026-07-20T10:02:00Z","message":{"content":"continue with the plan"}}
 {"type":"assistant","timestamp":"2026-07-20T10:02:05Z","message":{"content":[{"type":"tool_use","id":"e3","name":"Edit","input":{"file_path":"/repo/app/fetch.py"}}]}}
 {"type":"assistant","timestamp":"2026-07-20T10:02:10Z","message":{"content":[{"type":"text","text":"Done.\nCompliance Review: SKIPPED (reason: step 2 of 7 only, not the end-of-task report)"}]}}
@@ -3852,10 +3865,16 @@ cat >"$d/waive.jsonl" <<'JSON'
 {"type":"assistant","timestamp":"2026-07-20T10:04:05Z","message":{"content":[{"type":"tool_use","id":"e4","name":"Edit","input":{"file_path":"/repo/lib/theme.dart"}}]}}
 {"type":"assistant","timestamp":"2026-07-20T10:04:10Z","message":{"content":[{"type":"text","text":"Done.\nCompliance Review: SKIPPED (reason: a one-line colour constant)"}]}}
 {"type":"user","timestamp":"2026-07-20T10:05:00Z","message":{"content":"and the heading"}}
-{"type":"assistant","timestamp":"2026-07-20T10:05:05Z","message":{"content":[{"type":"tool_use","id":"e5","name":"Edit","input":{"file_path":"/repo/docs/guide.md"}}]}}
+{"type":"assistant","timestamp":"2026-07-20T10:05:05Z","message":{"content":[{"type":"tool_use","id":"e5","name":"Edit","input":{"file_path":"/repo/docs/guide.md"}},{"type":"tool_use","id":"e5b","name":"Write","input":{"file_path":"/tmp/claude-scratch/notes.py"}}]}}
 {"type":"assistant","timestamp":"2026-07-20T10:05:10Z","message":{"content":[{"type":"text","text":"Done.\nCompliance Review: SKIPPED (reason: nothing for a second reviewer to weigh)"}]}}
+{"type":"user","timestamp":"2026-07-20T10:06:00Z","message":{"content":"swap the accent token"}}
+{"type":"assistant","timestamp":"2026-07-20T10:06:05Z","message":{"content":[{"type":"tool_use","id":"e6","name":"Edit","input":{"file_path":"/repo/lib/widget.dart"}}]}}
+{"type":"assistant","timestamp":"2026-07-20T10:06:10Z","message":{"content":[{"type":"text","text":"Done.\nCompliance Review: SKIPPED (reason: one colour token swapped)"}]}}
+{"type":"user","timestamp":"2026-07-20T10:07:00Z","message":{"content":"and the faq entry"}}
+{"type":"assistant","timestamp":"2026-07-20T10:07:05Z","message":{"content":[{"type":"tool_use","id":"e7","name":"Edit","input":{"file_path":"/repo/docs/faq.md"}}]}}
+{"type":"assistant","timestamp":"2026-07-20T10:07:10Z","message":{"content":[{"type":"text","text":"Done.\nCompliance Review: SKIPPED (reason: too small to weigh)"}]}}
 JSON
-expected_waivers="6|doc:2 step:1 data:1 code:1 other:1|code=2 unreadable=1|minimum:1 ungauged:5"
+expected_waivers="8|doc:2 code:2 step:1 data:1 other:2|code=3 unreadable=1|minimum:1 ungauged:7"
 actual_waivers=$(python3 - "$SCAN" "$RUBRIC" "$d/waive.jsonl" <<'PY'
 import importlib.util as u, sys, json
 spec = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(spec); spec.loader.exec_module(m)
@@ -3872,7 +3891,7 @@ check "the waivers split by reason in the rubric's order, with code and other as
 
 # ── 90 · the tally reaches the row's JSON beside the count it explains, each
 #         listed reason carrying both of its labels ──
-expected_waiverjson="6|doc/doc / comment / wording/文件／註解／措辭/2"
+expected_waiverjson="8|doc/doc / comment / wording/文件／註解／措辭/2"
 actual_waiverjson=$(python3 - "$SCAN" "$RUBRIC" "$d/waive.jsonl" <<'PY'
 import importlib.util as u, sys, json
 sys.stdout.reconfigure(encoding="utf-8")
@@ -3937,17 +3956,22 @@ else
 fi
 
 # ── 92 · the config's weight is read from the heaviest root: CLAUDE.md plus the
-#         @docs files it names (66 + 12 chars; a named doc that is missing adds
-#         nothing), and what its *-reminder.sh hooks emit (15 from a JSON
-#         reply's additionalContext + 5 of plain stdout). A poller wired beside
-#         them is never run. A stub-only root weighs its stub; no CLAUDE.md
-#         anywhere is no weight; no bash is reminders unmeasured, not zero — and
-#         so is a reminder that exits non-zero, since the rest would be a
-#         partial sum ──
+#         @docs files it names (92 + 12 chars; a doc named twice is counted
+#         once, one that is missing adds nothing), and what its *-reminder.sh
+#         hooks emit (15 from a JSON reply's additionalContext + 5 of plain
+#         stdout; a JSON reply whose context is null, or that carries none, adds
+#         nothing; an entry whose command is null is no reminder at all). A
+#         poller wired beside them is never run. A stub-only root
+#         weighs its stub; no CLAUDE.md anywhere is no weight. Reminders read
+#         unmeasured, not zero, with no bash, with a reminder that exits
+#         non-zero (the rest would be a partial sum; the cause goes to stderr),
+#         and with a settings.json that does not parse ──
 d=$(tmpdir)
-mkdir -p "$d/stub" "$d/full/docs/style" "$d/full/hooks" "$d/bare" "$d/nopath"
+mkdir -p "$d/stub" "$d/full/docs/style" "$d/full/hooks" "$d/bare" "$d/nopath" "$d/garbled"
 printf '# stub\n' >"$d/stub/CLAUDE.md"
-printf 'Rules.\n- General: @docs/style/a.md\n- Gone: @docs/style/missing.md\n' >"$d/full/CLAUDE.md"
+printf 'Rules.\n- General: @docs/style/a.md\n- Again: @docs/style/a.md\n- Gone: @docs/style/missing.md\n' >"$d/full/CLAUDE.md"
+printf 'Rules.\n' >"$d/garbled/CLAUDE.md"
+printf '{not json' >"$d/garbled/settings.json"
 printf 'twelve chars' >"$d/full/docs/style/a.md"
 cat >"$d/full/hooks/x-reminder.sh" <<'SH'
 #!/usr/bin/env bash
@@ -3959,6 +3983,14 @@ cat >"$d/full/hooks/z-reminder.sh" <<'SH'
 #!/usr/bin/env bash
 printf 'plain'
 SH
+cat >"$d/full/hooks/null-reminder.sh" <<'SH'
+#!/usr/bin/env bash
+printf '{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":null}}'
+SH
+cat >"$d/full/hooks/quiet-reminder.sh" <<'SH'
+#!/usr/bin/env bash
+printf '{"suppressOutput":true}'
+SH
 cat >"$d/full/hooks/y-poll.sh" <<'SH'
 #!/usr/bin/env bash
 touch "$(dirname "$0")/../poll-ran"
@@ -3967,7 +3999,10 @@ cat >"$d/full/settings.json" <<JSON
 {"hooks": {"UserPromptSubmit": [{"hooks": [
   {"type": "command", "command": "$(winpath "$d/full/hooks/x-reminder.sh")"},
   {"type": "command", "command": "$(winpath "$d/full/hooks/y-poll.sh")"},
-  {"type": "command", "command": "$(winpath "$d/full/hooks/z-reminder.sh")"}]}]}}
+  {"type": "command", "command": "$(winpath "$d/full/hooks/z-reminder.sh")"},
+  {"type": "command", "command": "$(winpath "$d/full/hooks/null-reminder.sh")"},
+  {"type": "command", "command": "$(winpath "$d/full/hooks/quiet-reminder.sh")"},
+  {"type": "command", "command": null}]}]}}
 JSON
 mkdir -p "$d/broken/hooks"
 printf 'Rules.\n' >"$d/broken/CLAUDE.md"
@@ -3982,9 +4017,9 @@ cat >"$d/broken/settings.json" <<JSON
   {"type": "command", "command": "$(winpath "$d/broken/hooks/x-reminder.sh")"},
   {"type": "command", "command": "$(winpath "$d/broken/hooks/fail-reminder.sh")"}]}]}}
 JSON
-expected_weight="always=78 reminders=20 poll=no|stub=7/0|bare=None|nobash=78/None|failing=7/None"
+expected_weight="always=104 reminders=20 poll=no|stub=7/0|bare=None|nobash=104/None|failing=7/None said=yes|garbled=7/None"
 actual_weight=$(python3 - "$SCAN" "$d" "$(command -v python3)" <<'PY'
-import importlib.util as u, os, subprocess, sys
+import contextlib, importlib.util as u, io, os, subprocess, sys
 spec = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(spec); spec.loader.exec_module(m)
 d = sys.argv[2]
 full = m._config_weight([d + "/stub", d + "/full", d + "/bare"])
@@ -3995,11 +4030,17 @@ probe = "import importlib.util as u, sys\n" \
         "w = m._config_weight([sys.argv[2]]); print('%s/%s' % (w['alwaysLoaded'], w['reminders']))\n"
 nobash = subprocess.run([sys.argv[3], "-c", probe, sys.argv[1], d + "/full"], capture_output=True, text=True,
                         env={**os.environ, "PATH": d + "/nopath"}).stdout.strip()
-failing = m._config_weight([d + "/broken"])
-print("always=%s reminders=%s poll=%s|stub=%s/%s|bare=%s|nobash=%s|failing=%s/%s" % (
+said = io.StringIO()
+with contextlib.redirect_stderr(said):
+    failing = m._config_weight([d + "/broken"])
+    garbled = m._config_weight([d + "/garbled"])
+causes = [line for line in said.getvalue().splitlines() if line.startswith("pulse-scan: reminders unmeasured (")]
+named = len(causes) == 2 and "fail-reminder.sh exited 3" in causes[0] and "settings.json" in causes[1]
+print("always=%s reminders=%s poll=%s|stub=%s/%s|bare=%s|nobash=%s|failing=%s/%s said=%s|garbled=%s/%s" % (
     full["alwaysLoaded"], full["reminders"], "yes" if os.path.exists(d + "/full/poll-ran") else "no",
     stub["alwaysLoaded"], stub["reminders"], m._config_weight([d + "/bare"]), nobash,
-    failing["alwaysLoaded"], failing["reminders"]))
+    failing["alwaysLoaded"], failing["reminders"], "yes" if named else "no",
+    garbled["alwaysLoaded"], garbled["reminders"]))
 PY
 )
 check "the config's weight comes from the heaviest root; only *-reminder.sh hooks are run" "$expected_weight" "$actual_weight"
@@ -4018,7 +4059,7 @@ PULSE_ROOTS="$d/stub:$d/full" PULSE_DIR="$pulse" BOARD_DIR="$board" HENNETH_DIR=
 weighed_exit=$?
 PULSE_ROOTS="$d/bare" PULSE_DIR="$pulse" BOARD_DIR="$board" HENNETH_DIR="$hen" PULSE_RUBRIC="$FIXTURE_RUBRIC" python3 "$SCAN" >/dev/null 2>&1
 bare_exit=$?
-expected_weighthist="exits=0/0|78/20|None|yes|yes|yes"
+expected_weighthist="exits=0/0|104/20|None|yes|yes|yes"
 actual_weighthist=$(python3 - "$pulse/history.jsonl" "$hen/adherence-pulse.html" "$weighed_exit/$bare_exit" <<'PY'
 import json, re, sys
 runs = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8") if line.strip()]
