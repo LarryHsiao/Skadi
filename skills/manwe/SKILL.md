@@ -46,6 +46,33 @@ the target.
 
 ## With a spec
 
+**Resolve the spec from its source before saying a part has none.** When the
+plan or ticket cites a design doc (an Outline page, a Figma URL or node), open
+it and weigh every built state against the frames it draws, not only the
+images already saved in the repo. Never state "no spec" from local assets
+alone. If the doc cannot be opened, say so, ask for its frames, and report the
+parts it may draw as not weighed, whatever a sibling comparison says of them.
+The verdict names the parts it weighed and the parts that had no frame, so an
+`ALIGNED` on one component is not read as an `ALIGNED` on the screen. One real
+case: a pass weighed a group switch against eight images saved in the repo,
+said the list chips had no spec, and reported `ALIGNED`; the cited design doc
+drew the chips in two frames, and the built chip differed in size, radius,
+label style and position.
+
+**When the spec is a Figma node, weigh numbers, not only the picture.** Read
+the node's metadata and design context (size, padding, radius, font size and
+weight) and set them beside the build's source values for each component in
+the shot, both literals on one line, as Fëanor's design-tool cross-check does
+(*"When the spec comes from a design tool with an MCP"* in `feanor/SKILL.md`).
+A perceptual `ALIGNED` does not stand against a numeric delta over 2 logical
+px or a different type size. A value that flexes with its container is weighed
+by its relationship, not its pixels (*Which values to take literally*, same
+file). If the node cannot be read, say so and report its numeric properties
+as not weighed. One real case: with the right frame in hand, a chip read as
+close enough in the screenshots; the node's numbers beside the build's code
+values showed it 6 px short in height, set in a different size and weight of
+type, and about 64 px off the right edge.
+
 1. Resolve the spec image once — copy a PNG as-is, or shoot an HTML/URL spec —
    exactly as Fëanor's *"Resolve the spec image once"* step does, into
    `~/.skadi/henneth/manwe-spec.png`.
