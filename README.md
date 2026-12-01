@@ -171,7 +171,9 @@ loop from sizing to "done". Recorded, they look like this:
 | `CLAUDE.stub.md` | The one-line marker left in `~/.claude/` pointing at whichever profile root holds the live config |
 
 `/nardol` and its script are untested on Windows; check them there with
-`python3 hooks/test_sweep_watches.py`.
+`python3 hooks/test_sweep_watches.py`. So is the `/este` pulse's reminder
+count, which hands each `*-reminder.sh` hook to `bash`; check it there with
+`bash hooks/pulse-scan.test.sh`.
 
 ## Machine-local state
 

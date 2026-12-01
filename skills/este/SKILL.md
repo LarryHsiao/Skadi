@@ -219,6 +219,62 @@ own once rendered.
   keyword heuristic — a mixed-language or oddly-phrased correction can slip it,
   so the row reads slightly optimistic; it sits in the heuristic tier for that
   reason.
+- **Each row is also cut by task size.** Beneath a row the page prints one cell
+  per size — `minimum`, `medium`, `heavy`, and "no gauge" — as a rate with its
+  counts (`bySize` in the row's JSON). `plan.accepted` files a gate under the
+  tier its own gauge names. The segment rows (`rule.compliance-review`,
+  `plan.bug-reported`, both `verify.*`) file a segment under the nearest gauge
+  standing before it: its own opening run up to the first edit, then each
+  earlier run back to and including the previous mutating one
+  (`_opening_size`). "No gauge" therefore mixes three things the transcript
+  cannot tell apart: a later step of a task gauged once at its start, a session
+  that opted out of the gate, and work no gate preceded. The cut shows where a
+  rate differs by size; it does not say why a segment bore no gauge.
+  - The cells answer for the whole scan. No size × model, effort or window cell
+    is tallied, so the line opens "By size, whole scan" when a chip is selected.
+  - A cell under ten instances prints "thin" with its counts, the floor the
+    model and effort chips keep.
+  - A row with no gauged cell draws no size line: "no gauge" alone is the row's
+    own figure under another name.
+  - `review.verdict` and `review.recovered` carry no size cell: they are scored
+    per reviewer transcript, not per segment.
+  - On `rule.compliance-review` each cell also names how many segments of that
+    size waived the review, because the rate leaves waivers out of both sides.
+    Measured 2026-12-01: `minimum` 89% (67/75, 28 waived), `medium` 89% (90/101,
+    7 waived), `heavy` 81% (17/21), no gauge 64% (85/132, 67 waived).
+- **The waived count is split by the reason given.** Beneath
+  `rule.compliance-review`'s waived count the page prints how the SKIPPED
+  segments divide (`waivers` in the row's JSON): the reason line each gave is
+  matched, in order, against the entry's `waiver_reasons` patterns in
+  `pulse-rubric.json`; a reason no pattern names falls to "small code change"
+  when the segment authored a code file and to "other" when it did not. The
+  line then says how many waived segments authored a file that is neither prose
+  nor data, and how many left no path to read (`sed -i`, a Codex patch).
+  - The split is a keyword read of one line of prose. It shows what the waiver
+    is being used for; it is no verdict on any single waiver.
+  - "Mid-task step, review deferred" is not a waiver in CLAUDE.md's sense: it
+    is a SKIPPED line written at a step report inside a multi-step task. A
+    rendered SKIPPED also closes the segment, so such a task is scored as
+    several segments.
+  - Measured 2026-12-01, of 102 waivers: 56 doc / comment / wording, 14 data /
+    config / version, 11 mid-task step, 7 small code change, 4 no net change,
+    2 reviewed elsewhere, 8 other; 25 authored a code file.
+- **Each run records the config's own weight.** `history.jsonl` carries
+  `weight.alwaysLoaded` — the characters of `CLAUDE.md` plus each `@docs/...`
+  file it names, read from the heaviest config root — and `weight.reminders`,
+  the characters the `*-reminder.sh` hooks wired under `UserPromptSubmit` add
+  to each prompt. The page prints both beneath the headline, with the change
+  since the first run that recorded a weight. This is the series
+  `docs/workflow/maintenance.md`'s compaction rule reads.
+  - The reminder count is taken by running each `*-reminder.sh` hook on an
+    empty prompt. Only that name is run: the pollers wired beside them consume
+    messages. It reads "not measured" when `bash` is absent, or when any hook
+    times out or exits non-zero — the rest would be a partial sum. It is
+    untested on Windows.
+  - `worklog-reminder.sh` names the folder it runs in, so the count moves by a
+    few characters with the root measured.
+  - Runs recorded before 2026-12-01 carry no weight, and none was backfilled.
+    First recorded: 74,451 always-loaded, about 4,845 per prompt.
 - **Success/failure is one click away.** Every rubric item carries a plain-language
   `criterion` — what counts as a pass, what counts as a miss (✓ … · ✗ …). On the
   dashboard each row bears an ⓘ button; clicking it unfolds the criterion beneath
