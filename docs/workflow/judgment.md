@@ -84,9 +84,10 @@ care.
 
 **How to ask.** Before asking, settle whatever the environment can answer — a
 fact the repo, tools, or docs hold is looked up, never asked; only genuine
-*decisions* (intent, preference, scope) go to the user. Attach your
-recommended answer to every question, so the user reacts to a proposal, not a
-blank prompt. Batch only independent questions; when one answer would reshape
+*decisions* (intent, preference, scope) go to the user. A finding that says the
+plan's premise is false is a factual claim: check it first (Rubric 9). Attach
+your recommended answer to every question, so the user reacts to a proposal, not
+a blank prompt. Batch only independent questions; when one answer would reshape
 another question, ask serially in dependency order.
 
 - ✅ *Right:* asked to "clean up the test helpers", you find one helper is
@@ -208,3 +209,34 @@ another session may have just pushed to.
   of truth is missing a mechanism live in the installed copies" without ever
   checking `origin` — the user pulls moments later and the "finding"
   evaporates.
+
+## 9 · A finding that breaks the plan may be a broken probe
+
+**Signal:** a probe, experiment, or measurement says the plan or spec rests on
+a false premise ("the value is lost", "the API never returns X"), and you are
+about to stop, ask, or re-plan on it.
+
+**Action:** check the instrument before the claim.
+
+1. Assert the probe touched its target: find it by a unique key, label, or ID,
+   never by position (`first`, index 0), and assert the precondition the claim
+   needs. Re-run.
+2. Search the code the plan leans on for anything that contradicts the finding.
+3. If it survives and stopping is costly (an unattended run halts, a plan is
+   rewritten), get the refuting second opinion in `delegation.md` →
+   *Verification*: state the claim to refute, and hand over the probe and its
+   raw output, not your argument for it. A reviewer that cannot run the code
+   finds holes in reasoning only; it never replaces step 1.
+
+If the finding collapses, fix the probe and carry on with the plan. If it
+survives, report or ask, naming the evidence and what was ruled out. This covers
+factual findings only; a preference call or a destructive step goes to the user
+per Rubric 3.
+
+- ✅ *Right:* a probe says a typed temperature is lost on a screen switch. You
+  find the field by its key and assert it shows the value before switching;
+  the probe had typed into the search field, and with the right field the
+  value survives. No question needed.
+- ❌ *Wrong:* the same probe uses `find.byType(TextField).first`, and the
+  session builds a three-option decision page and halts an unattended run on a
+  premise one assert would have broken.
