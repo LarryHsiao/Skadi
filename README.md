@@ -96,6 +96,9 @@ asked:
 - **Every completed task closes with a review and a fresh verification** —
   a read-only agent checks the diff against what was asked, findings are
   mended, and the tests run again in the same turn before "done" is spoken.
+  One recorded case: an approved rule that passed 1,687 tests still drew a
+  FAIL from a fresh reviewer, with two real flaws the suite could not see —
+  see [*Verification*](docs/workflow/delegation.md#verification--the-author-never-grades-itself).
 - **The statusline** under every turn shows project, diff, model, quota,
   standing windows, and sky. Codex uses its native `/statusline` picker
   instead.
