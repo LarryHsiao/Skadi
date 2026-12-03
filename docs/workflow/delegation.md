@@ -164,7 +164,8 @@ run could not see:
   Custom the end date is already today, so the common "start..today" range
   could not be sent by picking dates. The tests could not show it: they
   replaced the pickers with plain `<input>`s, whose change event always
-  changes the value.
+  changes the value. This claim comes from reading the library source; no
+  live run has shown it (see the outcome below).
 
 Nothing was reported done or committed. What the case shows, and what it does
 not:
@@ -182,3 +183,22 @@ not:
   unchecked premise.
 - One case, not a rate: of six reviews in that session this was the only FAIL;
   the other five passed with minor notes.
+
+**Outcome of the same case.** The user dropped the second rule on the author's
+recommendation and chose a simpler one: choosing Custom alone sends nothing;
+after that every valid change to a date is sent at once, so what the bar shows
+is what the next send carries. The other option offered, a debounce of about
+800 ms, was not chosen. The change was written test-first: two tests failed on
+the old code and passed after it, and the dropped rule's state and three tests
+were removed. A second fresh read-only review of the simplified code returned
+`Compliance Review: PASS`, again on the author's own model. It left three small
+debts, kept as known exceptions, and one comment nit, which was fixed. The
+change was committed and pushed, and CI passed on the test, test-server and
+pins jobs (a `build` job showed as skipped; the cause was not looked into).
+
+A live check on a temporary local filter bar (reverted, nothing committed from
+it) showed that choosing Custom sent no request and that picking a start date
+sent exactly one. Picking today as the end date sent nothing, but that cannot
+be told apart from the author's own guard against re-sending an identical
+payload. So the claim above, that the picker fires no change for the day it
+already holds, still rests on the source reading and not on an observation.
