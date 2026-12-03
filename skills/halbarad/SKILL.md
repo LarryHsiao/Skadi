@@ -1,6 +1,6 @@
 ---
 name: halbarad
-description: Use when the user runs /halbarad [mail|teams|jira|prs|mrs]. One read-only sweep of Outlook, Teams, Jira, GitHub PRs and GitLab MRs that prints a single brief of what is new since the last run and wants the user — a ranked NEEDS ME list, then Mail, Teams, Jira, PRs and MRs sections. Mail and Teams come from /gwaihir unchanged; Jira, PRs and MRs are each their own pass (the user's own items, review requests to the user, or items mentioning them). Each source keeps its own cursor and a failed source never moves it. Never writes to Outlook, Teams, Jira, GitHub or GitLab; acting stays with /triage and /vor.
+description: Use when the user runs /halbarad [mail|teams|jira|prs|mrs|read]. One read-only sweep of Outlook, Teams, Jira, GitHub PRs and GitLab MRs that prints a single brief of what is new since the last run and wants the user — a ranked NEEDS ME list, then Mail, Teams, Jira, PRs and MRs sections. Mail and Teams come from /gwaihir unchanged; Jira, PRs and MRs are each their own pass (the user's own items, review requests to the user, or items mentioning them). Each source keeps its own cursor and a failed source never moves it. Never writes to Outlook, Teams, Jira, GitHub or GitLab; acting stays with /triage and /vor.
 purpose: Sweeps Outlook, Teams, Jira, GitHub PRs and GitLab MRs into one brief of what is new since the last run.
 user_invocable: true
 stage: intake
@@ -21,6 +21,8 @@ Replying and triage stay with `/triage` (mail) and `/vor` (Teams).
 - No argument → the full brief: every source, capped.
 - `mail`, `teams`, `jira`, `prs` or `mrs` → the drill-down: that one source,
   no cap (see *Drill-down*).
+- `read prs`, `read mrs` or `read all` → mark that source's items as read (see
+  *Mark as read*). PRs and MRs only; the other sources keep no unread list.
 
 ## State
 
@@ -38,6 +40,14 @@ state itself:
 
 **A source that fails never advances its own cursor.** The others still render;
 the failed one is footnoted.
+
+**PRs and MRs keep an unread list.** The cursor means "fetched up to here" and
+moves on every run that finds items. The stored list is the **unread** list:
+each run adds its items to it, and only `read` empties it. An item that moved
+again appears once, with its earlier changes kept. So a brief you did not read
+is not lost: its items come back, as *carried*, in every later brief until you
+mark them read. Mail, Teams and Jira are unchanged: their stored list is
+replaced by the latest brief.
 
 ## Workflow
 
@@ -106,6 +116,10 @@ does.
   user's own, a review is asked of them, they were mentioned on it, or they
   reviewed it, **and** someone else did something on it after the cursor — the
   user's own activity never counts.
+- The same object carries `carried`: the unread items from earlier briefs that
+  did not move this run, each shaped like an item. An item that moved again is
+  in `items` once, with its older changes folded in only in the stored list.
+  A run with no new items still returns `carried`.
 - `changes[].kind` is one of `comment`, `inline_comment`, `approved`,
   `changes_requested`, `dismissed`, `commit`, `merged`, `closed`, `reopened`,
   `ready_for_review`, `review_requested` (a request to the user only) or `ci`
@@ -127,9 +141,9 @@ seen.
 Collect these items from all answered sources:
 
 - every Jira ticket that is `reopened`, has a `mention`, or is `reassigned_to_me`;
-- every **open** PR or MR with a `mention`, `changes_requested`, `ci_failed`, or
-  `review_requested_of_me` (a merged or closed one is news, not a task: it stays
-  in its section);
+- every **open** PR or MR, new or carried, with a `mention`, `changes_requested`,
+  `ci_failed`, or `review_requested_of_me` (a merged or closed one is news, not a
+  task: it stays in its section);
 - every surfaced Teams thread;
 - every worth-a-look mail.
 
@@ -182,21 +196,24 @@ cursor yet, the 24h window's start. The span is `NOW` minus that start, as
     MAIL   1 worth a look · 17 routine
     TEAMS  2 threads want a reply · 5 quiet
     JIRA   4 moved · 2 mention you · 1 reassigned to you
-    PRS    2 moved · 1 mention you · 1 review asked of you · 1 CI failed
+    PRS    2 moved · 1 mention you · 1 review asked of you · 1 CI failed · 3 unread from earlier
     MRS    3 moved · 0 mention you · 1 review asked of you · 0 CI failed
     cursor → mail 2026-11-24 12:43 · jira 2026-11-24 12:43 · prs 2026-11-24 12:43 · mrs 2026-11-24 12:43
 
 Counters: `JIRA  N moved · M mention you · K reassigned to you` — `N` is every
 ticket listed, `M` those with a mention, `K` those reassigned to the user;
 `PRS` and `MRS  N moved · M mention you · R review asked of you · C CI failed` —
-`N` is every item listed, `M` those with a mention, `R` those with
-`review_requested_of_me`, `C` those with `ci_failed`;
+`N` is every item in `items`, `M` those with a mention, `R` those with
+`review_requested_of_me`, `C` those with `ci_failed`, counted over `items` and
+`carried` together; a ` · U unread from earlier` tail, `U` the length of
+`carried`, appears only when `U` is above zero;
 `TEAMS  N threads want a reply · J quiet` — `J` is the routine tally.
 
 Under each counter, list up to **5** items; Jira's in the NEEDS ME order
 (reopened, mentioned, reassigned, then the rest), PRs and MRs in the same spirit
 (mention, changes requested, CI failed, review requested of the user, then the
-rest). When a source has more, end its list with `+N more — /halbarad <source>`.
+rest), the carried items after the new ones, each with `(unread)` after its key.
+When a source has more, end its list with `+N more — /halbarad <source>`.
 
 - Mail item: `<local time>  <sender>  <subject>`.
 - Teams item: `<thread>  @you: | Q:  <text>`.
@@ -224,7 +241,10 @@ rest). When a source has more, end its list with `+N more — /halbarad <source>
     MRS    0 moved
     cursor unchanged · 2026-11-24 12:43
 
-A second run straight after the first lands here for every source.
+A second run straight after the first lands here for every source, except that
+PRs and MRs still list what the first run left unread: their counter then reads
+`PRS    0 moved · N unread from earlier`, and `Nothing new.` stands only while
+neither source carries anything.
 
 The last line names each cursor: `cursor → <source> <local time>` for one that
 moved this run, `<source> unchanged` for one that did not (`cursor unchanged ·
@@ -267,18 +287,37 @@ of <local time>`). A drill-down never moves a cursor and never writes the board.
 
 - Jira shows each ticket as in step 5 plus its whole `changes` list and every
   mention line, and ends with `showing N of N`.
-- PRs and MRs show each item as in step 5 plus its whole `changes` list and every
-  mention line, and end with `showing N of N`.
+- PRs and MRs show the whole unread list, as in step 5 plus each item's whole
+  `changes` list and every mention line, and end with `showing N of N unread`.
+  The stored list is what `read` empties.
 - No stored list for the source (nothing new at the last brief, or no brief yet)
   → say so in one line, and point to `/halbarad` for a fresh run.
+
+## Mark as read
+
+`/halbarad read prs`, `read mrs` or `read all` runs
+`~/.claude/hooks/halbarad-forge.sh read <prs|mrs|all>`, which drops that
+source's stored unread list and prints `cleared N`. It moves no cursor and
+fetches nothing. Report it in one line — `PRs marked read — N items cleared` —
+and print no brief.
+
+- Only the user starts it. Never run `read` on your own account, after a brief
+  or at the end of a run: an item is read when the user says so, not when it
+  was printed.
+- Without a source, or with one that is not `prs`, `mrs` or `all`, say so and
+  name the three; mail, Teams and Jira have no unread list to clear.
+- A source that already holds nothing reports `0 items cleared` and is no error.
+- A stored list the pass calls unreadable stops every later `prs` or `mrs` run
+  with that reason; `read` on that source clears it, and the items it held are
+  lost with it.
 
 ## Read-only guarantee
 
 Every call is read-shaped: `/gwaihir`'s, Jira's GET requests inside
 `halbarad-jira.sh`, the `gh` and `glab` reads inside `halbarad-forge.sh`, and
 local state files. The only writes are Skadi's own — the cursors, the stored
-lists, and the board's mail row. Nothing is sent to Outlook, Teams, Jira, GitHub
-or GitLab, and nothing is drafted.
+lists (`read` deletes the PR and MR ones), and the board's mail row. Nothing is
+sent to Outlook, Teams, Jira, GitHub or GitLab, and nothing is drafted.
 
 ## Rules
 
@@ -286,7 +325,9 @@ or GitLab, and nothing is drafted.
 - Never advance a cursor for a source that failed.
 - Never write the board's Jira, PR or MR row, and never write a Teams row.
 - `halbarad-forge.sh prs|mrs window <hours>` reads a window without moving any
-  cursor or keeping any list; it is for a poller, not for this brief.
+  cursor or keeping any list, and shows no carried item; it is for a poller, not
+  for this brief.
+- Never mark anything read unasked (see *Mark as read*).
 - No built-in timer: to repeat the sweep, wrap `/halbarad` in `/loop` or
   `/amon-sul`. `/board refresh` also runs it, as the step after its hook
   returns; the hook alone cannot, so the mail row is filled only by a run of
