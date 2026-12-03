@@ -1,7 +1,7 @@
 ---
 name: halbarad
-description: Use when the user runs /halbarad [mail|teams|jira]. One read-only sweep of Outlook, Teams and Jira that prints a single brief of what is new since the last run and wants the user — a ranked NEEDS ME list, then Mail, Teams and Jira sections. Mail and Teams come from /gwaihir unchanged; Jira is its own pass (assigned to the user, created by them, or mentioning them). Each source keeps its own cursor and a failed source never moves it. Never writes to Outlook, Teams or Jira; acting stays with /triage and /vor.
-purpose: Sweeps Outlook, Teams and Jira into one brief of what is new since the last run.
+description: Use when the user runs /halbarad [mail|teams|jira|prs|mrs]. One read-only sweep of Outlook, Teams, Jira, GitHub PRs and GitLab MRs that prints a single brief of what is new since the last run and wants the user — a ranked NEEDS ME list, then Mail, Teams, Jira, PRs and MRs sections. Mail and Teams come from /gwaihir unchanged; Jira, PRs and MRs are each their own pass (the user's own items, review requests to the user, or items mentioning them). Each source keeps its own cursor and a failed source never moves it. Never writes to Outlook, Teams, Jira, GitHub or GitLab; acting stays with /triage and /vor.
+purpose: Sweeps Outlook, Teams, Jira, GitHub PRs and GitLab MRs into one brief of what is new since the last run.
 user_invocable: true
 stage: intake
 composes: gwaihir:dispatch, triage:companion, vor:companion
@@ -19,18 +19,20 @@ Replying and triage stay with `/triage` (mail) and `/vor` (Teams).
 `/halbarad [source]` — optional.
 
 - No argument → the full brief: every source, capped.
-- `mail`, `teams` or `jira` → the drill-down: that one source, no cap (see
-  *Drill-down*).
+- `mail`, `teams`, `jira`, `prs` or `mrs` → the drill-down: that one source,
+  no cap (see *Drill-down*).
 
 ## State
 
-Every state file sits beside the profile's other Skadi state. All reads and
-writes go through one tool, `~/.claude/hooks/halbarad-jira.sh` (Jira's delta
-pass, plus the cursor and last-list verbs for the other sources):
+Every state file sits beside the profile's other Skadi state. Cursors and
+last-lists go through one tool, `~/.claude/hooks/halbarad-jira.sh` (Jira's
+delta pass, plus the cursor and last-list verbs for every source); the forge
+passes are `~/.claude/hooks/halbarad-forge.sh`, which keeps the `prs` and `mrs`
+state itself:
 
 - `halbarad-jira.sh cursor get <source>` / `cursor set <source> <iso-utc>` —
-  one cursor per source (`mail`, `jira`). Teams keeps no cursor here: its
-  poller (inside `/gwaihir`) reads its own delta.
+  one cursor per source (`mail`, `jira`, `prs`, `mrs`). Teams keeps no cursor
+  here: its poller (inside `/gwaihir`) reads its own delta.
 - `halbarad-jira.sh last put <source>` (JSON on stdin) / `last get <source>` —
   the full list of the latest brief, for the drill-down.
 
@@ -40,7 +42,7 @@ the failed one is footnoted.
 ## Workflow
 
 Take the run's start stamp once, `date -u +%Y-%m-%dT%H:%M:%SZ` — call it `NOW`.
-Gather all three sources before rendering anything. Fetch each source once.
+Gather every source before rendering anything. Fetch each source once.
 
 ### 1. Mail and Teams — through `/gwaihir`
 
@@ -50,7 +52,7 @@ Do not copy `/gwaihir`'s logic; run it and take its result as data.
   from that cursor to `NOW`, rounded up, at least `1`; with no cursor, `24`.
 - Run `/gwaihir <hours>` and use what it gathered — worth-a-look mail rows,
   Teams threads (`@you:` mentions first, then `Q:` questions), the routine
-  tallies, and its footer notes. Print none of its own brief; step 4 prints
+  tallies, and its footer notes. Print none of its own brief; step 5 prints
   the one brief.
 - Times in `/gwaihir`'s rows are local; compare them with the cursor in local
   time. Drop every mail row received at or before the mail cursor — `/gwaihir` asks
@@ -88,11 +90,46 @@ reliable mention search in JQL ([JRACLOUD-27594](https://jira.atlassian.com/brow
 so JQL only narrows the candidates. Mentions in a ticket's description, not its
 comments, are not seen.
 
-### 3. Rank NEEDS ME
+### 3. GitHub PRs and GitLab MRs
+
+Run `~/.claude/hooks/halbarad-forge.sh prs` and `halbarad-forge.sh mrs`, one
+call each (they are independent; a live run takes a few seconds). Each prints one
+JSON object and handles its own cursor and its own last-list, as the Jira pass
+does.
+
+- Exit `0`, `status: ok` — read `items` (newest first). Each carries `key`
+  (`owner/repo#12` for a PR, `group/project!12` for an MR), `title`, `url`,
+  `state` (`open`, `merged`, `closed`), `draft`, `authored`, `review_requested`,
+  `review_requested_of_me`, `changes_requested`, `ci_failed`, `reopened`,
+  `changes` (others' activity after the cursor: `who`, `local`, `kind`) and
+  `mentions` (`who`, `local`, `quote`). An item is here because it is the
+  user's own, a review is asked of them, they were mentioned on it, or they
+  reviewed it, **and** someone else did something on it after the cursor — the
+  user's own activity never counts.
+- `changes[].kind` is one of `comment`, `inline_comment`, `approved`,
+  `changes_requested`, `dismissed`, `commit`, `merged`, `closed`, `reopened`,
+  `ready_for_review`, `review_requested` (a request to the user only) or `ci`
+  (a check turned red on the user's own open item).
+- Exit `2` or `4`, `status: error` — that source is silent. Footnote
+  `PRs: <reason> — cursor NOT advanced for PRs` (likewise `MRs`). The tool has
+  left the cursor where it was. Exit `2` means `gh` or `glab` is missing or no
+  GitLab host is logged in.
+
+Two limits to carry into the footnotes when they bite. GitLab's own "approved",
+"requested changes" and "added N commits" lines are read as English text, so a
+GitLab set to another language shows those activities as nothing. GitLab
+mentions are found through the user's todos (the newest 100 of each state) and
+the MR lists, so an MR that mentioned the user long ago and has no todo is not
+seen.
+
+### 4. Rank NEEDS ME
 
 Collect these items from all answered sources:
 
 - every Jira ticket that is `reopened`, has a `mention`, or is `reassigned_to_me`;
+- every **open** PR or MR with a `mention`, `changes_requested`, `ci_failed`, or
+  `review_requested_of_me` (a merged or closed one is news, not a task: it stays
+  in its section);
 - every surfaced Teams thread;
 - every worth-a-look mail.
 
@@ -100,28 +137,33 @@ Order them in four tiers. Inside a tier, newest first by latest activity — a
 ticket's latest change or mention, a row's own time; an item with no time
 (a Teams thread) sorts after the timed ones, in `/gwaihir`'s order:
 
-1. Jira reopened, or Jira mention.
+1. Jira reopened, or Jira mention; a PR or MR mention; changes requested on the
+   user's PR or MR; CI failed on the user's own PR or MR.
 2. A human asking directly — a Teams `@you:` or `Q:` thread; mail from a real
-   person writing to the user, or carrying an action-by date.
+   person writing to the user, or carrying an action-by date; a review requested
+   of the user.
 3. Jira reassigned to the user.
 4. Routine alerts — monitoring and system mail, and the rest.
 
-Show the top **8**. The heading carries the true total: `NEEDS ME  (9)`, and
+An item that qualifies for two tiers takes the lower number. Show the top
+**8**. The heading carries the true total: `NEEDS ME  (9)`, and
 when more than 8 qualify, `NEEDS ME  (9)  showing top 8 · +1 more`. The rest
 stay in their sections. Each item is one source tag, its title line, and one
 `→` line: the strongest reason (`status Done→Reopened`, `mention by <who>`,
-`<who>: "<quote>"`, `assigned to you`); several mentions on a ticket appear as
-`N mentions` here, and in full in the JIRA section. A Jira ticket that is merely assigned and
-changed is not a NEEDS ME item; it lives in the JIRA section only.
+`<who>: "<quote>"`, `assigned to you`, `changes requested by <who>`,
+`CI failed`, `review requested of you by <who>`); several mentions on a ticket
+appear as `N mentions` here, and in full in the JIRA, PRS or MRS section. A Jira
+ticket that is merely assigned and changed is not a NEEDS ME item; it lives in
+the JIRA section only, and so does a PR or MR that only drew comments or commits.
 
-### 4. Render
+### 5. Render
 
 One brief. Shapes follow the three states of `wireframe-halbarad-brief.html`.
 
 **Header.** `Halbarad — since <earliest window start among the answered
-sources that keep a cursor — mail and Jira — local> (<span>)`; with no cursor
-yet, the 24h window's start. The span is `NOW` minus that start, as `4h 31m`;
-past a day, whole hours only (`99h`).
+sources that keep a cursor — mail, Jira, PRs and MRs — local> (<span>)`; with no
+cursor yet, the 24h window's start. The span is `NOW` minus that start, as
+`4h 31m`; past a day, whole hours only (`99h`).
 
 **Populated.**
 
@@ -131,20 +173,30 @@ past a day, whole hours only (`99h`).
              → status Done→Reopened · comment by Vivian
      [Teams] Vivian Yen · Daily Care
              → "can you confirm the release window?"
+     [PR]    jubo-health/vitallink-plus#12  feat(LTC-4100): dual-device measurement
+             → changes requested by vivian
+     [MR]    app/flutter/vitallink-ca!407  Retry policy for offline sync
+             → review requested of you by paulhuang
      [Mail]  Jubo Infra · [ALERT] disk 91% on build-02
              → monitoring alert, open
     MAIL   1 worth a look · 17 routine
     TEAMS  2 threads want a reply · 5 quiet
     JIRA   4 moved · 2 mention you · 1 reassigned to you
-    cursor → mail 2026-11-24 12:43 · jira 2026-11-24 12:43
+    PRS    2 moved · 1 mention you · 1 review asked of you · 1 CI failed
+    MRS    3 moved · 0 mention you · 1 review asked of you · 0 CI failed
+    cursor → mail 2026-11-24 12:43 · jira 2026-11-24 12:43 · prs 2026-11-24 12:43 · mrs 2026-11-24 12:43
 
 Counters: `JIRA  N moved · M mention you · K reassigned to you` — `N` is every
 ticket listed, `M` those with a mention, `K` those reassigned to the user;
+`PRS` and `MRS  N moved · M mention you · R review asked of you · C CI failed` —
+`N` is every item listed, `M` those with a mention, `R` those with
+`review_requested_of_me`, `C` those with `ci_failed`;
 `TEAMS  N threads want a reply · J quiet` — `J` is the routine tally.
 
 Under each counter, list up to **5** items; Jira's in the NEEDS ME order
-(reopened, mentioned, reassigned, then the rest). When a source has more, end its
-list with `+N more — /halbarad <source>`.
+(reopened, mentioned, reassigned, then the rest), PRs and MRs in the same spirit
+(mention, changes requested, CI failed, review requested of the user, then the
+rest). When a source has more, end its list with `+N more — /halbarad <source>`.
 
 - Mail item: `<local time>  <sender>  <subject>`.
 - Teams item: `<thread>  @you: | Q:  <text>`.
@@ -153,6 +205,11 @@ list with `+N more — /halbarad <source>`.
   `comment by <who> <time>`, `<field> change by <who>`), and
   **one line per mention**: `· <who> <time>  "<quote>"`. Several mentions on one
   ticket stay several lines; they are never merged.
+- PR or MR item: the line `<key>  <title>` (the key is a link to the item's
+  `url`), a second line with the reason (`changes requested by <who> <time>`,
+  `CI failed`, `review requested of you by <who>`, `merged by <who>`,
+  `<n> comments · last by <who> <time>`, `new commits by <who>`), and **one line
+  per mention**, as for Jira. A draft carries `[draft]` after the key.
 - In a chat render, write each ticket key as a link, per the tracker-key rule
   in `CLAUDE.md`; the tool's `url` field carries the address.
 
@@ -163,6 +220,8 @@ list with `+N more — /halbarad <source>`.
     MAIL   0 new
     TEAMS  0 new
     JIRA   0 moved
+    PRS    0 moved
+    MRS    0 moved
     cursor unchanged · 2026-11-24 12:43
 
 A second run straight after the first lands here for every source.
@@ -172,21 +231,22 @@ moved this run, `<source> unchanged` for one that did not (`cursor unchanged ·
 <time>` when none moved).
 
 **Footnotes** close the brief, one line per silent source — `Mail: <reason>` and
-`Teams: <reason>` with `/gwaihir`'s reason, Jira as in step 2. A silent source's section is replaced by
+`Teams: <reason>` with `/gwaihir`'s reason, Jira as in step 2, PRs and MRs as in
+step 3. A silent source's section is replaced by
 its footnote; the others still render. When every source is silent, print the
 header, `Nothing to look through.`, and the footnotes.
 
-**Overflow.** Ticket keys, counts and any date or time standing as its own
-field are never truncated. Identity text — a summary, a subject, a sender, a
+**Overflow.** Ticket keys, PR and MR keys, counts and any date or time standing
+as its own field are never truncated. Identity text — a summary, a subject, a sender, a
 thread name — ellipses at the end of its line; a date that sits inside such text
 goes with the text. A quote ellipses at the line's end. The full value lives in the ticket or
 the mail.
 
-### 5. Persist and feed the board
+### 6. Persist and feed the board
 
 After the brief prints:
 
-1. The cursors are already set (steps 1 and 2).
+1. The cursors are already set (steps 1 to 3).
 2. **Board feed — the mail row only.** Whenever mail was answered, even with
    nothing new (then `0` and `0`), write the mail count to the board with
    the same pattern `/board` uses: a scratch JSON file
@@ -195,33 +255,38 @@ After the brief prints:
    `~/.claude/hooks/board-attention.sh mail --from-json <file>`. When the Outlook
    connector was dark this run, run `~/.claude/hooks/board-attention.sh mail --clear`
    instead — the row is accurate or absent, never stale.
-3. **Never touch the board's Jira row** — the board keeps its own definition of
-   it — and **write no Teams row**.
+3. **Never touch the board's Jira, PR or MR rows** — the board keeps its own
+   definition of them (open counts, not movement) — and **write no Teams row**.
 
 ## Drill-down
 
-`/halbarad jira`, `mail` or `teams` opens one source in full, with no cap and no
-fetch: read `halbarad-jira.sh last get <source>` and print the list the latest
-brief stored, under a header naming that brief's time (`from the brief of
-<local time>`). A drill-down never moves a cursor and never writes the board.
+`/halbarad jira`, `prs`, `mrs`, `mail` or `teams` opens one source in full, with
+no cap and no fetch: read `halbarad-jira.sh last get <source>` and print the list
+the latest brief stored, under a header naming that brief's time (`from the brief
+of <local time>`). A drill-down never moves a cursor and never writes the board.
 
-- Jira shows each ticket as in step 4 plus its whole `changes` list and every
+- Jira shows each ticket as in step 5 plus its whole `changes` list and every
   mention line, and ends with `showing N of N`.
+- PRs and MRs show each item as in step 5 plus its whole `changes` list and every
+  mention line, and end with `showing N of N`.
 - No stored list for the source (nothing new at the last brief, or no brief yet)
   → say so in one line, and point to `/halbarad` for a fresh run.
 
 ## Read-only guarantee
 
 Every call is read-shaped: `/gwaihir`'s, Jira's GET requests inside
-`halbarad-jira.sh`, and local state files. The only writes are Skadi's own — the
-cursors, the stored lists, and the board's mail row. Nothing is sent to Outlook,
-Teams or Jira, and nothing is drafted.
+`halbarad-jira.sh`, the `gh` and `glab` reads inside `halbarad-forge.sh`, and
+local state files. The only writes are Skadi's own — the cursors, the stored
+lists, and the board's mail row. Nothing is sent to Outlook, Teams, Jira, GitHub
+or GitLab, and nothing is drafted.
 
 ## Rules
 
 - Never copy `/gwaihir`'s classification or polling; run it.
 - Never advance a cursor for a source that failed.
-- Never write the board's Jira row, and never write a Teams row.
+- Never write the board's Jira, PR or MR row, and never write a Teams row.
+- `halbarad-forge.sh prs|mrs window <hours>` reads a window without moving any
+  cursor or keeping any list; it is for a poller, not for this brief.
 - No built-in timer: to repeat the sweep, wrap `/halbarad` in `/loop` or
   `/amon-sul`. `/board refresh` also runs it, as the step after its hook
   returns; the hook alone cannot, so the mail row is filled only by a run of
