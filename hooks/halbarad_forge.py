@@ -234,18 +234,24 @@ def failed_checks(pr, since):
     return ci_events(answer["statusCheckRollup"], since)
 
 
+def moment(entry):
+    return entry["at"]
+
+
+def flags_of(changes):
+    """The yes/no summary of a change list, shared by a fresh item and a merged unread one."""
+    return {"reopened": has_kind(changes, "reopened"),
+            "review_requested_of_me": any(change.get("to_me") for change in changes),
+            "changes_requested": has_kind(changes, "changes_requested"),
+            "ci_failed": has_kind(changes, "ci")}
+
+
 def item_json(pr, authored, merged, changes, mentions):
-    def moment(entry):
-        return entry["at"]
     return {
         "key": pr["key"], "title": pr["title"],
         "url": pr["url"], "state": "merged" if merged else pr["state"].lower(),
         "draft": pr["isDraft"], "updated": pr["updatedAt"], "authored": authored,
-        "review_requested": pr["requested"],
-        "reopened": has_kind(changes, "reopened"),
-        "review_requested_of_me": any(change.get("to_me") for change in changes),
-        "changes_requested": has_kind(changes, "changes_requested"),
-        "ci_failed": has_kind(changes, "ci"),
+        "review_requested": pr["requested"], **flags_of(changes),
         "changes": sorted(changes, key=moment), "mentions": sorted(mentions, key=moment),
     }
 
@@ -438,25 +444,90 @@ def report_failure(source, failure):
     return failure.exit_code
 
 
-def brief_json(source, since, now, items):
+def brief_json(source, since, now, items, carried=()):
     return json.dumps({"source": source, "status": "ok", "since": iso(since),
                        "since_local": local_label(since), "now": iso(now),
-                       "now_local": local_label(now), "items": items}, ensure_ascii=False)
+                       "now_local": local_label(now), "items": items, "carried": list(carried)},
+                      ensure_ascii=False)
+
+
+def read_stored(path):
+    """The stored unread brief, or None when none is kept. An unreadable file fails the run
+    loudly: carrying nothing in its place would drop unread items without a word."""
+    if not os.path.exists(path):
+        return None
+    unreadable = ForgeFailure(f"unreadable stored list ({path}) — `read` clears it")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            stored = json.load(handle)
+    except ValueError as error:
+        raise unreadable from error
+    if not isinstance(stored, dict) or not isinstance(stored.get("items"), list):
+        raise unreadable
+    return stored
+
+
+def merged_item(old, new):
+    """One item that moved again: the newest state, with the earlier changes kept."""
+    changes = {(c["at"], c["who"], c["kind"]): c
+               for c in old.get("changes", []) + new["changes"]}
+    mentions = {(m["at"], m["who"]): m for m in old.get("mentions", []) + new["mentions"]}
+    merged = sorted(changes.values(), key=moment)
+    return {**new, **flags_of(merged), "changes": merged,
+            "mentions": sorted(mentions.values(), key=moment)}
+
+
+def unread_after(older, items):
+    """The unread list once this run's items join it: each key once, newest first."""
+    earlier = {item["key"]: item for item in older}
+    fresh = [merged_item(earlier[item["key"]], item) if item["key"] in earlier else item
+             for item in items]
+    fresh_keys = {item["key"] for item in items}
+    return newest_first(fresh + [item for item in older if item["key"] not in fresh_keys])
 
 
 def run_delta(source, cursor_path):
     now = clock()
+    path = last_path(cursor_path, source)
     try:
+        stored = read_stored(path)
         since = since_of(read_cursors(cursor_path).get(source), now)
         items = gather(source, since)
     except ForgeFailure as failure:
         return report_failure(source, failure)
-    brief = brief_json(source, since, now, items)
+    older = stored["items"] if stored else []
+    fresh_keys = {item["key"] for item in items}
+    carried = [item for item in older if item["key"] not in fresh_keys]
     if items:
-        with open(last_path(cursor_path, source), "w", encoding="utf-8") as handle:
-            handle.write(brief)
+        first = parse_ts(stored["since"]) if stored and "since" in stored else since
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(brief_json(source, first, now, unread_after(older, items)))
         write_cursor(cursor_path, source, iso(now))
-    print(brief)
+    print(brief_json(source, since, now, items, carried))
+    return 0
+
+
+def cleared_count(path):
+    """How many unread items a stored list held; an unreadable one counts as none."""
+    try:
+        stored = read_stored(path)
+    except ForgeFailure:
+        return 0
+    return len(stored["items"]) if stored else 0
+
+
+def run_read(cursor_path, args):
+    """Mark a source's unread list as read: drop the stored list, move no cursor."""
+    sources = list(DELTAS) if args == ["all"] else args
+    if len(args) != 1 or any(source not in DELTAS for source in sources):
+        return usage()
+    cleared = 0
+    for source in sources:
+        path = last_path(cursor_path, source)
+        cleared += cleared_count(path)
+        if os.path.exists(path):
+            os.remove(path)
+    print(json.dumps({"source": args[0], "status": "ok", "cleared": cleared}))
     return 0
 
 
@@ -476,25 +547,26 @@ def run_window(source, args):
 
 
 def usage():
-    print(f"usage: halbarad-forge.sh <{'|'.join(DELTAS)}> [window <hours>]", file=sys.stderr)
+    sources = "|".join(DELTAS)
+    print(f"usage: halbarad-forge.sh <{sources}> [window <hours>] | read <{sources}|all>",
+          file=sys.stderr)
     return 1
 
 
 def main(argv):
     # Titles are often CJK; a Windows console defaults to cp1252 and would crash on print.
     sys.stdout.reconfigure(encoding="utf-8")
-    if not argv or argv[0] not in DELTAS:
+    if not argv or argv[0] not in (*DELTAS, "read"):
         return usage()
-    source, rest = argv[0], argv[1:]
-    if rest[:1] == ["window"]:
-        return run_window(source, rest[1:])
-    if rest:
-        return usage()
+    if argv[0] in DELTAS and argv[1:2] == ["window"]:
+        return run_window(argv[0], argv[2:])
     cursor_path = os.environ.get("HALBARAD_CURSOR_FILE")
     if not cursor_path:
         print("halbarad-forge: HALBARAD_CURSOR_FILE is not set", file=sys.stderr)
         return EXIT_NOT_CONFIGURED
-    return run_delta(source, cursor_path)
+    if argv[0] == "read":
+        return run_read(cursor_path, argv[1:])
+    return run_delta(argv[0], cursor_path) if len(argv) == 1 else usage()
 
 
 if __name__ == "__main__":

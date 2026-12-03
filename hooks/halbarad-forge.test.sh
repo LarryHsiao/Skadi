@@ -288,6 +288,96 @@ out13="$(HALBARAD_CURSOR_FILE="$CF13" HALBARAD_NOW="$NOW" HALBARAD_GLAB=no-such-
 check "a missing glab exits 2" "2" "$rc"
 check "a missing glab names the tool" "error/no-such-glab not found on PATH" "$(jq -r '"\(.status)/\(.reason)"' <<<"$out13")"
 
+# ── Unread list: items stay until marked read ──
+LATER="2026-11-24T13:00:00Z"
+build_later_fixture() { # one new PR (web#9), and app#2 moves again with a second commit by dan
+  local fx="$1" n m
+  mkdir -p "$fx"
+  echo "{\"login\":\"$ME\"}" >"$fx/user.json"
+  n="$(pr acme/web 9 "$DAN" open 12:30 'A later PR')"
+  m="$(pr acme/app 2 "$DAN" open 12:40 'Tolgee key naming')"
+  echo '[]' >"$fx/search-author.json"; echo '[]' >"$fx/search-review-requested.json"
+  echo '[]' >"$fx/search-mentions.json"; echo "[$n,$m]" >"$fx/search-reviewed-by.json"
+  blank "$fx" acme/web 9; blank "$fx" acme/app 2
+  put "$fx" acme/web 9 comments "[$(cmt $DAN 12:30 'first look')]"
+  put "$fx" acme/app 2 commits "[$(push "$DAN" 12:40)]"
+}
+stored_keys() { HALBARAD_CURSOR_FILE="$1" bash "$JIRA_TOOL" last get "$2" 2>/dev/null | jq -c '[.items[].key]'; }
+
+# ── 14 · a run that finds items adds them to the unread list; older ones are carried ──
+FX="$ROOT/fx14a"; build_fixture "$FX"
+CF14="$(cursor_file t14)"
+echo "prs: $CURSOR" >"$CF14"
+out14a="$(run "$CF14" "$NOW" prs)"
+check "the first run carries an empty list from before" "array/0" "$(jq -r '"\(.carried | type)/\(.carried | length)"' <<<"$out14a")"
+FX="$ROOT/fx14b"; build_later_fixture "$FX"
+out14b="$(run "$CF14" "$LATER" prs)"
+check "the later run's items are only the newly moved ones, newest first" '["acme/app#2","acme/web#9"]' "$(jq -c '[.items[].key]' <<<"$out14b")"
+expected_carried='["acme/app#6","acme/app#1","acme/web#8","acme/web#3"]'
+check "the unread items from the first run are carried, not repeated" "$expected_carried" "$(jq -c '[.carried[].key]' <<<"$out14b")"
+expected_unread='["acme/app#2","acme/web#9","acme/app#6","acme/app#1","acme/web#8","acme/web#3"]'
+check "the stored list holds every unread item once, newest first" "$expected_unread" "$(stored_keys "$CF14" prs)"
+expected_app2="review_requested,commit,commit/true"
+check "an item that moved again keeps its earlier changes and its review flag" "$expected_app2" \
+  "$(HALBARAD_CURSOR_FILE="$CF14" bash "$JIRA_TOOL" last get prs | jq -r '.items[] | select(.key == "acme/app#2") | "\([.changes[].kind] | join(","))/\(.review_requested_of_me)"')"
+check "the run's own item shows only the new change" "commit" "$(jq -r '.items[] | select(.key == "acme/app#2") | [.changes[].kind] | join(",")' <<<"$out14b")"
+
+# ── 15 · an empty run keeps the unread list and still reports it ──
+FX="$ROOT/fx15"; build_later_fixture "$FX"; echo '[]' >"$FX/search-reviewed-by.json"
+out15="$(run "$CF14" "2026-11-24T14:00:00Z" prs)"
+check "an empty run lists no new item" "0" "$(jq '.items | length' <<<"$out15")"
+check "an empty run still carries every unread item" "$expected_unread" "$(jq -c '[.carried[].key]' <<<"$out15")"
+check "an empty run leaves the stored list as it was" "$expected_unread" "$(stored_keys "$CF14" prs)"
+
+# ── 16 · a failed run leaves the unread list alone ──
+FX="$ROOT/fx16"; build_later_fixture "$FX"; echo "timeout" >"$FX/fail"
+run "$CF14" "2026-11-24T14:30:00Z" prs >/dev/null
+check "a failed run keeps the stored list" "$expected_unread" "$(stored_keys "$CF14" prs)"
+
+# ── 17 · the window verb neither reads nor shows the unread list ──
+FX="$ROOT/fx17"; build_later_fixture "$FX"
+out17="$(run "$CF14" "$LATER" prs window 2)"
+check "the window carries nothing" "0" "$(jq '.carried | length' <<<"$out17")"
+
+# ── 18 · read empties one source's list and moves no cursor ──
+printf 'prs: %s\nmrs: %s\n' "$NOW" "$NOW" >"$CF14"
+echo '{"source":"mrs","status":"ok","items":[{"key":"g/p!1"}]}' | HALBARAD_CURSOR_FILE="$CF14" bash "$JIRA_TOOL" last put mrs
+out18="$(run "$CF14" "$LATER" read prs)"; rc=$?
+check "read prs reports how many it cleared" "ok/6" "$(jq -r '"\(.status)/\(.cleared)"' <<<"$out18")"
+check "read exits 0" "0" "$rc"
+check "read prs empties the prs list" "" "$(stored_keys "$CF14" prs)"
+check "read prs leaves the mrs list" '["g/p!1"]' "$(stored_keys "$CF14" mrs)"
+check "read moves no cursor" "$(printf 'prs: %s\nmrs: %s' "$NOW" "$NOW")" "$(cat "$CF14")"
+out18b="$(run "$CF14" "$LATER" read prs)"
+check "reading an empty list clears nothing and is no error" "ok/0" "$(jq -r '"\(.status)/\(.cleared)"' <<<"$out18b")"
+FX="$ROOT/fx18"; build_fixture "$FX"
+run "$CF14" "$NOW" prs >/dev/null
+out18c="$(run "$CF14" "$LATER" read all)"
+check "read all clears every source" "ok/all" "$(jq -r '"\(.status)/\(.source)"' <<<"$out18c")"
+check "read all empties the mrs list too" "" "$(stored_keys "$CF14" mrs)"
+check "after read, the next run does not bring the items back" "0/0" \
+  "$(FX="$ROOT/fx18"; run "$CF14" "$LATER" prs | jq -r '"\(.items | length)/\(.carried | length)"')"
+
+# ── 20 · an unreadable stored list fails the run loudly, and read clears it ──
+FX="$ROOT/fx20"; build_later_fixture "$FX"
+CF20="$(cursor_file t20)"
+LAST20="$ROOT/t20/halbarad_last_prs.json"
+echo "prs: $NOW" >"$CF20"
+for broken in '{not json' '[]' '{"items": 5}'; do
+  printf '%s' "$broken" >"$LAST20"
+  out20="$(run "$CF20" "$LATER" prs)"; rc=$?
+  check "a stored list reading [$broken] exits 4" "4/error" "$rc/$(jq -r .status <<<"$out20")"
+  check "that failure moves no cursor" "prs: $NOW" "$(cat "$CF20")"
+  check "that failure leaves the stored file for read to clear" "$broken" "$(cat "$LAST20")"
+done
+run "$CF20" "$LATER" read prs >/dev/null
+check "read removes an unreadable stored list" "absent" "$([[ -e "$LAST20" ]] && echo present || echo absent)"
+check "the run after that succeeds" "ok" "$(run "$CF20" "$LATER" prs | jq -r .status)"
+
+# ── 21 · read needs a known source ──
+run "$CF14" "$LATER" read >/dev/null; check "read with no source exits 1" "1" "$?"
+run "$CF14" "$LATER" read bogus >/dev/null; check "read with an unknown source exits 1" "1" "$?"
+
 echo
 echo "halbarad-forge: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]
