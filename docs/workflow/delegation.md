@@ -148,3 +148,37 @@ capability, not bad instructions (`judgment.md` §2's negative example).
   author.
 - When the main session did the work itself, the same rule holds: the
   Compliance Review (CLAUDE.md) is that fresh pair of eyes.
+
+**Evidence (2026-12-03, a web front-end project).** A filter bar was changed
+to send on every change. For a custom range built from two date pickers, the
+session recommended a rule — send only once both dates have changed — and the
+user approved it. Three new tests went red then green; `tsc`, two repo lints
+and the full suite (1,687 tests) passed. A fresh read-only reviewer, briefed on
+that rule alone, returned `Compliance Review: FAIL` with two findings the green
+run could not see:
+
+- Only the period control held sends back. Changing any other filter still
+  sent the pending range, so the bar showed one range and sent another.
+- MUI X DatePicker 5.0.20 fires no `onChange` when an ordinary pick lands on
+  the day already held (`usePickerState.js:59` in the library). After choosing
+  Custom the end date is already today, so the common "start..today" range
+  could not be sent by picking dates. The tests could not show it: they
+  replaced the pickers with plain `<input>`s, whose change event always
+  changes the value.
+
+Nothing was reported done or committed. What the case shows, and what it does
+not:
+
+- A green suite flattered here, because a test double stood in for the real
+  component; the fresh reviewer, reading the library's source, did not.
+- The reviewer ran on the author's own model (`claude-sonnet-5-5`, read from
+  its transcript). No stronger tier was seen in the catch: the transcript
+  lists an advisor tool bound to a stronger model, but no call to it. The
+  brief named the one rule, its file and function, seven cases to trace, and
+  the open question with a pointer to the library's source; it left out the
+  author's reasoning.
+- That open question took one file read to settle. The library source had not
+  been read when the rule was recommended, so the approval rested on an
+  unchecked premise.
+- One case, not a rate: of six reviews in that session this was the only FAIL;
+  the other five passed with minor notes.
