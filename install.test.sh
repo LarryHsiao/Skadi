@@ -114,7 +114,58 @@ warnings="$(grep -c '^warning: .* not excluded' "$TMP/broken/stderr" || true)"
 actual_broken="$status:$(cat "$TMP/broken/settings.local.json"):$warnings"
 check "invalid settings are untouched, warned about, and the install completes" "$expected_broken" "$actual_broken"
 
-# ── 8 · the clone's own settings are as they were ──
+# ── 8 · a profile with no overlay gets settings.json exactly as rendered ──
+# Case 3 installed that root with no overlay file beside its profile.
+REPO_ROOT="$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null || echo "$HERE")"
+expected_plain="$(sed -e "s|{{SKADI_ROOT}}|$REPO_ROOT|g" -e "s|{{SKADI_PROFILE}}|personal|g" "$HERE/settings.json")"
+actual_plain="$(cat "$TMP/profile/.claude-personal/settings.json")"
+check "no overlay leaves settings.json as rendered" "$expected_plain" "$actual_plain"
+
+# One fact about a settings file, read as JSON.
+setting() { # file python-expression-over-d
+  python3 -c 'import json,sys; d=json.load(open(sys.argv[1], encoding="utf-8")); print(eval(sys.argv[2]))' "$1" "$2"
+}
+
+# ── 9 · a profile's overlay is merged into its settings.json ──
+# Skadi's own values stay, the overlay's keys are added, and a hook list in both
+# keeps skadi's entries with the overlay's after them.
+base_prompt_hooks="$(setting "$HERE/settings.json" 'len(d["hooks"]["UserPromptSubmit"])')"
+expected_overlaid="work:1:helper:$((base_prompt_hooks + 1)):overlay-hook"
+mkdir -p "$TMP/overlaid/.claude-work" "$TMP/overlaid/.skadi/profiles/work"
+cat > "$TMP/overlaid/.skadi/profiles/work/settings.overlay.json" <<'EOF'
+{
+  "env": { "OVERLAY_KEY": "1" },
+  "otelHeadersHelper": "helper",
+  "hooks": { "UserPromptSubmit": [ { "hooks": [ { "type": "command", "command": "overlay-hook" } ] } ] }
+}
+EOF
+run_install "$TMP/overlaid" "$TMP/overlaid/.claude-work"
+actual_overlaid="$(setting "$TMP/overlaid/.claude-work/settings.json" \
+  '":".join([d["env"]["SKADI_PROFILE"], d["env"]["OVERLAY_KEY"], d["otelHeadersHelper"], str(len(d["hooks"]["UserPromptSubmit"])), d["hooks"]["UserPromptSubmit"][-1]["hooks"][0]["command"]])')"
+check "the work overlay is merged into the work settings.json" "$expected_overlaid" "$actual_overlaid"
+
+# ── 10 · a second run finds the merged file up to date ──
+expected_stable="1"
+actual_stable="$(HOME="$TMP/overlaid" SKADI_LOCAL_SETTINGS="$TMP/overlaid/settings.local.json" \
+  bash "$INSTALL" "$TMP/overlaid/.claude-work" 2>/dev/null | grep -c '^up to date: .*/settings\.json$' || true)"
+check "a second run reports the merged settings.json up to date" "$expected_stable" "$actual_stable"
+
+# ── 11 · an invalid overlay stops the install and leaves settings.json alone ──
+expected_bad_overlay="stopped:kept:1"
+printf '{ not json' > "$TMP/overlaid/.skadi/profiles/work/settings.overlay.json"
+before_bad="$(md5sum < "$TMP/overlaid/.claude-work/settings.json")"
+if HOME="$TMP/overlaid" SKADI_LOCAL_SETTINGS="$TMP/overlaid/settings.local.json" \
+  bash "$INSTALL" "$TMP/overlaid/.claude-work" >/dev/null 2>"$TMP/overlaid/stderr"; then
+  bad_status="completed"
+else
+  bad_status="stopped"
+fi
+[[ "$(md5sum < "$TMP/overlaid/.claude-work/settings.json")" == "$before_bad" ]] && bad_kept="kept" || bad_kept="changed"
+bad_named="$(grep -c 'settings\.overlay\.json' "$TMP/overlaid/stderr" || true)"
+check "an invalid overlay stops the install, keeps settings.json, and is named" \
+  "$expected_bad_overlay" "$bad_status:$bad_kept:$bad_named"
+
+# ── 12 · the clone's own settings are as they were ──
 check "the real settings.local.json is unchanged" "$expected_real" "$(real_digest)"
 
 echo ""
