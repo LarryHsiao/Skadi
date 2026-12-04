@@ -210,6 +210,18 @@ profile — and the first session there that wants a subagent asks once.
 `SKADI_PROFILE=<profile> hooks/subagent-runner.sh init` seeds it from a
 runner found on `PATH`, `init --none` records the refusal, `show` prints it.
 
+**`~/.skadi/profiles/<profile>/settings.overlay.json`** holds settings that
+belong to one profile on one machine — a work telemetry endpoint and its hooks,
+say. `install.sh` writes each root's `settings.json` whole, so a setting added
+to the live file by hand or by another installer is gone after the next run; a
+setting in the overlay is merged in on every run instead
+(`hooks/settings-overlay.py`). An object in both is merged key by key, a list
+in both keeps skadi's items and appends the overlay's, and any other value
+takes the overlay's. A profile with no overlay gets `settings.json` exactly as
+rendered. An overlay that cannot be read as a JSON object stops the install at
+the settings step, with that root's live `settings.json` left as it was; fix
+the overlay and run the install again. `install.sh` never writes the file.
+
 ### Mechanism cache (Pengolodh)
 
 `~/.skadi/mechanisms/<repo-key>/index.md` — one small file per repo, created

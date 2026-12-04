@@ -122,6 +122,15 @@ install_settings() {
   rendered=$(sed -e "s|{{SKADI_ROOT}}|$REPO|g" \
                  -e "s|{{SKADI_PROFILE}}|$profile|g" "$src")
 
+  # Settings that belong to one profile on this machine are merged over the
+  # rendered text. An overlay that cannot be read stops the install here, before
+  # the live file is touched: dropping its settings quietly would be worse.
+  local overlay="$HOME/.skadi/profiles/$profile/settings.overlay.json"
+  if [ -f "$overlay" ]; then
+    rendered=$(printf '%s' "$rendered" | python3 "$REPO/hooks/settings-overlay.py" "$overlay")
+    echo "overlay:        $overlay"
+  fi
+
   if [ -e "$dst" ] && [ "$(cat "$dst")" = "$rendered" ]; then
     echo "up to date:     $dst"
     return
