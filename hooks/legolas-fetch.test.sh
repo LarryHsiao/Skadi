@@ -254,6 +254,23 @@ expected_related="Derek"
 check "a related ticket outside the family carries its assignee" "$expected_related" \
   "$(jq -r '.classification.items[] | select(.key=="PSG-10") | .related_open[0].assignee' <<<"$out" | tr -d '\r')"
 
+echo "== encoding =="
+FX10="$ROOT/chinese"
+build_world "$FX10"
+issue_json PSG-10 "職稱對照" "In Progress" indeterminate Medium PSG-1 "[]" null >"$FX10/issue-PSG-10.json"
+out="$(PYTHONUTF8=0 PYTHONIOENCODING=cp1252 LEGOLAS_JIRA_FIXTURE_DIR="$FX10" bash "$TOOL" PSG-10)"
+code=$?
+expected_chinese="0|職稱對照"
+check "a cp1252 console still gets Chinese text as UTF-8" "$expected_chinese" \
+  "$code|$(jq -r '.summary' <<<"$out" | tr -d '\r')"
+mkdir -p "$ROOT/chinese-down"
+echo "無法連線 — timeout" >"$ROOT/chinese-down/fail"
+out="$(PYTHONUTF8=0 PYTHONIOENCODING=cp1252 LEGOLAS_JIRA_FIXTURE_DIR="$ROOT/chinese-down" bash "$TOOL" PSG-10)"
+code=$?
+expected_chinese_error="4|無法連線 — timeout"
+check "a cp1252 console still gets a Chinese error" "$expected_chinese_error" \
+  "$code|$(jq -r '.error' <<<"$out" | tr -d '\r')"
+
 echo "== failures =="
 FX3="$ROOT/down"
 mkdir -p "$FX3"

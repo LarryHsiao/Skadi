@@ -40,6 +40,8 @@ missing or malformed file reads as no list.
 and `unblocked` names the items blocked then and ready now (legolas_snapshot).
 This run's snapshot is then recorded; that local file is the only write.
 
+Output is UTF-8 whatever the console's encoding.
+
 A failure prints {"error": "<reason>"} instead of the answer.
 Exit codes: 0 ok · 1 usage · 2 not configured · 4 Jira failed.
 Platforms: macOS and Windows (Git Bash) — Python 3 standard library only.
@@ -458,6 +460,8 @@ def look(key, layers):
 
 
 def main(argv):
+    # A Windows console or pipe defaults to cp1252, which cannot hold ticket text.
+    sys.stdout.reconfigure(encoding="utf-8")
     parsed = parse_args(argv[1:])
     if not parsed:
         print(json.dumps({"error": USAGE}))
