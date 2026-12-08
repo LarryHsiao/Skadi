@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
 """Everything /legolas needs to know about one Jira ticket, as one JSON object.
 
-    legolas-fetch.sh <KEY>
+    legolas-fetch.sh <KEY> [--layer web,app]
+
+With --layer the classification is marked for those layers (legolas_classify
+holds the rule), the answer carries `layers`, `unblocked` keeps shown items
+only, each shown open child or sibling item gains `comments` (past
+FAMILY_COMMENT_CAP items the rest are named in `truncated`), and every ticket
+outside the family that a shown open item waits on or relates to gains its
+`assignee`. One of these extra reads failing is named in `truncated`, leaves
+that field absent, and the report still stands.
 
 Read-only: GET requests only. Gathers the ticket, its parent, its children
 (sub-tasks or epic children), its siblings (the parent's other children), every
@@ -55,7 +63,7 @@ from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from jira_adf import adf_to_text  # noqa: E402
-from legolas_classify import classify  # noqa: E402
+from legolas_classify import ROLE_SELF, STATE_DONE, classify  # noqa: E402
 import legolas_snapshot  # noqa: E402
 
 EXIT_USAGE = 1
@@ -64,6 +72,9 @@ HTTP_TIMEOUT_SECONDS = 30
 PAGE_SIZE = 100
 MAX_PAGES = 5
 COMMENT_LIMIT = 200
+FAMILY_COMMENT_CAP = 20
+LAYER_FLAG = "--layer"
+USAGE = "usage: legolas-fetch.sh <KEY> [--layer web,app]"
 KEY_SHAPE = re.compile(r"^[A-Z][A-Z0-9]+-[0-9]+$")
 URL_IN_TEXT = re.compile(r"https?://[^\s<>()\"'\]]+")
 TRAILING_PUNCTUATION = ".,;:!?。，；：！？"
@@ -328,9 +339,8 @@ def parent_block(parent_key, me, truncated):
     return entry, sources, children_of(parent_key, me, truncated)
 
 
-def gather(key):
+def gather(key, myself):
     truncated = []
-    myself = fetch("/rest/api/3/myself")
     me = myself.get("accountId")
     issue = fetch(f"/rest/api/3/issue/{key}", {"fields": ISSUE_FIELDS})
     issue_comments = comments(key, truncated)
@@ -366,6 +376,42 @@ def done_enough_statuses():
     return tuple(name for name in names if isinstance(name, str))
 
 
+def add_family_comments(answer, me):
+    """Comments for every shown open child and sibling: where soft waits are said."""
+    wanted = [item for item in answer["classification"]["items"]
+              if item["role"] != ROLE_SELF and item["shown"] and item["state"] != STATE_DONE]
+    for item in wanted[:FAMILY_COMMENT_CAP]:
+        try:
+            found = comments(item["key"], answer["truncated"])
+        except JiraFailure as failure:
+            answer["truncated"].append(f"comments of {item['key']} not read: {failure}")
+            continue
+        item["comments"] = [comment_entry(comment, me) for comment in found]
+    if len(wanted) > FAMILY_COMMENT_CAP:
+        skipped = ", ".join(item["key"] for item in wanted[FAMILY_COMMENT_CAP:])
+        answer["truncated"].append(f"comments not read: {skipped}")
+
+
+def add_linked_assignees(answer):
+    """A link carries no assignee; ask for each linked ticket the family did not supply."""
+    others = [other for item in answer["classification"]["items"]
+              if item["shown"] and item["state"] != STATE_DONE
+              for other in item["waits_on"] + item["related_open"] if "assignee" not in other]
+    found, failed = {}, set()
+    for other in others:
+        key = other["key"]
+        if key not in found and key not in failed:
+            try:
+                issue = fetch(f"/rest/api/3/issue/{key}", {"fields": "assignee"})
+            except JiraFailure as failure:
+                failed.add(key)
+                answer["truncated"].append(f"assignee of {key} not read: {failure}")
+                continue
+            found[key] = name_of((issue.get("fields") or {}).get("assignee"), "displayName")
+        if key in found:
+            other["assignee"] = found[key]
+
+
 def remember(answer, key):
     """Compare with the last run's snapshot, then record this one.
 
@@ -376,7 +422,8 @@ def remember(answer, key):
     items = answer["classification"]["items"]
     previous = legolas_snapshot.as_dict(legolas_snapshot.load(path).get(key) if path else None)
     answer["previous_run"] = previous.get("taken_at")
-    answer["unblocked"] = legolas_snapshot.unblocked(previous, items)
+    shown = [item for item in items if item.get("shown", True)]
+    answer["unblocked"] = legolas_snapshot.unblocked(previous, shown)
     if not path:
         return
     now = os.environ.get("LEGOLAS_NOW") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -386,17 +433,41 @@ def remember(answer, key):
         answer["snapshot_error"] = str(error)
 
 
+def parse_args(args):
+    """(key, layers) from the command line, or None when it is malformed."""
+    if not args or not KEY_SHAPE.match(args[0].upper()):
+        return None
+    if len(args) == 1:
+        return args[0].upper(), []
+    if len(args) != 3 or args[1] != LAYER_FLAG:
+        return None
+    layers = [part.strip().upper() for part in args[2].split(",") if part.strip()]
+    return (args[0].upper(), layers) if layers else None
+
+
+def look(key, layers):
+    """The whole answer for one ticket, sorted, and viewed through `layers` if any."""
+    myself = fetch("/rest/api/3/myself")
+    answer = gather(key, myself)
+    answer["classification"] = classify(answer, done_enough_statuses(), layers)
+    if layers:
+        answer["layers"] = layers
+        add_family_comments(answer, myself.get("accountId"))
+        add_linked_assignees(answer)
+    return answer
+
+
 def main(argv):
-    key = (argv[1] if len(argv) > 1 else "").upper()
-    if not KEY_SHAPE.match(key):
-        print(json.dumps({"error": "usage: legolas-fetch.sh <KEY>"}))
+    parsed = parse_args(argv[1:])
+    if not parsed:
+        print(json.dumps({"error": USAGE}))
         return EXIT_USAGE
+    key, layers = parsed
     try:
-        answer = gather(key)
+        answer = look(key, layers)
     except JiraFailure as failure:
         print(json.dumps({"error": str(failure), "key": key}, ensure_ascii=False))
         return EXIT_JIRA_FAILED
-    answer["classification"] = classify(answer, done_enough_statuses())
     remember(answer, key)
     print(json.dumps(answer, ensure_ascii=False))
     return 0

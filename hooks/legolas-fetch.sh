@@ -1,5 +1,5 @@
 #!/bin/bash
-# legolas-fetch.sh <KEY> — one ticket's whole neighbourhood as JSON, for /legolas.
+# legolas-fetch.sh <KEY> [--layer web,app] — one ticket's whole neighbourhood as JSON, for /legolas.
 # Read-only against Jira; the one write is the local snapshot file. Thin wrapper:
 # resolves credentials (vault -> ~/.skadi/jira/config.md -> env, the order
 # halbarad-jira.sh uses) and the snapshot path (Skadi profile state), then hands

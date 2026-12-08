@@ -187,6 +187,73 @@ out="$(LEGOLAS_JIRA_FIXTURE_DIR="$FX4" bash "$TOOL" PSG-50)"
 expected_truncated="comments of PSG-50: first 0 of 300,children of PSG-50: first 5 only"
 check "a long thread and a children list past the page cap are both named" "$expected_truncated" "$(jq -r '.truncated | join(",")' <<<"$out")"
 
+echo "== layers =="
+FX6="$ROOT/layers"
+build_world "$FX6"
+echo "{\"issues\":[$(issue_json PSG-9 "[BE] Other layer" "To Do" new Medium PSG-1 "[]" null | jq -c '.fields.assignee = {"accountId":"mina-account","displayName":"Mina Huang"}')]}" >"$FX6/children-PSG-1-p2.json"
+echo '{"comments":[{"author":{"accountId":"mina-account","displayName":"Mina Huang"},"created":"2026-12-07T10:55:00.000+0800","body":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"wait for the backend"}]}]}}]}' >"$FX6/comments-PSG-11.json"
+echo '{"comments":[]}' >"$FX6/comments-PSG-12.json"
+echo '{"key":"PSG-20","fields":{"assignee":{"accountId":"derek-account","displayName":"Derek"}}}' >"$FX6/issue-PSG-20.json"
+out="$(LEGOLAS_JIRA_FIXTURE_DIR="$FX6" bash "$TOOL" PSG-10 --layer web,app)"
+code=$?
+expected_layers="0|WEB,APP|PSG-9"
+check "--layer is accepted, upper-cased, and hides the other layer" "$expected_layers" \
+  "$code|$(jq -r '.layers | join(",")' <<<"$out")|$(jq -r '[.classification.items[] | select(.shown | not) | .key] | join(",")' <<<"$out")"
+expected_sibling_comment="wait for the backend"
+check "a shown open sibling carries its comments" "$expected_sibling_comment" \
+  "$(jq -r '.classification.items[] | select(.key=="PSG-11") | .comments[0].text' <<<"$out" | tr -d '\r\n')"
+expected_blocker="Derek"
+check "a blocker outside the family carries its assignee" "$expected_blocker" \
+  "$(jq -r '.classification.items[] | select(.key=="PSG-10") | .waits_on[0].assignee' <<<"$out")"
+out="$(LEGOLAS_JIRA_FIXTURE_DIR="$FX" bash "$TOOL" PSG-10)"
+expected_plain="null|false"
+check "without --layer no layer fields and no sibling comments appear" "$expected_plain" \
+  "$(jq -r '"\(.layers)|\([.classification.items[] | has("comments")] | any)"' <<<"$out")"
+for bad in "--layer" "--layer ," "--lair web"; do
+  LEGOLAS_JIRA_FIXTURE_DIR="$FX" bash "$TOOL" PSG-10 $bad >/dev/null
+  code=$?
+  check "'$bad' exits 1" "1" "$code"
+done
+
+rm "$FX6/comments-PSG-12.json" "$FX6/issue-PSG-20.json"
+out="$(LEGOLAS_JIRA_FIXTURE_DIR="$FX6" bash "$TOOL" PSG-10 --layer web)"
+code=$?
+expected_partial="0|true|true|false"
+check "a failed extra read is named, the field left absent, the report kept" "$expected_partial" \
+  "$code|$(jq -r '[.truncated[] | startswith("comments of PSG-12 not read")] | any' <<<"$out")|$(jq -r '[.truncated[] | startswith("assignee of PSG-20 not read")] | any' <<<"$out")|$(jq -r '.classification.items[] | select(.key=="PSG-10") | .waits_on[0] | has("assignee")' <<<"$out")"
+
+FX7="$ROOT/many"
+build_world "$FX7"
+many="$(for n in $(seq 101 121); do issue_json "PSG-$n" "[WEB] s$n" "To Do" new Low PSG-1 "[]" null; echo ,; done)"
+echo "{\"issues\":[${many%,}]}" >"$FX7/children-PSG-1-p2.json"
+echo '{"key":"PSG-20","fields":{"assignee":null}}' >"$FX7/issue-PSG-20.json"
+for n in 11 12 $(seq 101 121); do echo '{"comments":[]}' >"$FX7/comments-PSG-$n.json"; done
+out="$(LEGOLAS_JIRA_FIXTURE_DIR="$FX7" bash "$TOOL" PSG-10 --layer web)"
+expected_capped="comments not read: PSG-119, PSG-120, PSG-121"
+check "past the family comment cap the rest are named" "$expected_capped" \
+  "$(jq -r '.truncated[] | select(startswith("comments not read"))' <<<"$out" | tr -d '\r')"
+
+FX8="$ROOT/freed"
+build_world "$FX8"
+echo "{\"issues\":[$(issue_json PSG-9 "[BE] Hidden" "To Do" new Low PSG-1 "[]" null | jq -c '.fields.assignee = null')]}" >"$FX8/children-PSG-1-p2.json"
+for n in 11 12; do echo '{"comments":[]}' >"$FX8/comments-PSG-$n.json"; done
+echo '{"key":"PSG-20","fields":{"assignee":null}}' >"$FX8/issue-PSG-20.json"
+echo '{"PSG-10":{"taken_at":"2026-12-07T01:00:00Z","states":{"PSG-9":"blocked","PSG-12":"blocked"}}}' >"$ROOT/freed.json"
+out="$(LEGOLAS_SNAPSHOT_FILE="$ROOT/freed.json" LEGOLAS_JIRA_FIXTURE_DIR="$FX8" bash "$TOOL" PSG-10 --layer web)"
+expected_freed="PSG-12"
+check "a hidden item that came free is not reported as unblocked" "$expected_freed" \
+  "$(jq -r '[.unblocked[].key] | join(",")' <<<"$out" | tr -d '\r')"
+
+FX9="$ROOT/related"
+cp -R "$FX8" "$FX9"
+jq -c --argjson open "$(link Relates inward PSG-60 "To Do" new)" '.fields.issuelinks += [$open]' \
+  "$FX9/issue-PSG-10.json" >"$FX9/next.json" && mv "$FX9/next.json" "$FX9/issue-PSG-10.json"
+echo '{"key":"PSG-60","fields":{"assignee":{"displayName":"Derek"}}}' >"$FX9/issue-PSG-60.json"
+out="$(LEGOLAS_JIRA_FIXTURE_DIR="$FX9" bash "$TOOL" PSG-10 --layer web)"
+expected_related="Derek"
+check "a related ticket outside the family carries its assignee" "$expected_related" \
+  "$(jq -r '.classification.items[] | select(.key=="PSG-10") | .related_open[0].assignee' <<<"$out" | tr -d '\r')"
+
 echo "== failures =="
 FX3="$ROOT/down"
 mkdir -p "$FX3"

@@ -1,6 +1,6 @@
 ---
 name: legolas
-description: Use when the user runs /legolas [TICKET-ID], or asks what is still left to do on the ticket the current branch follows. Reads the Jira ticket, its parent, its children and siblings, every issue link, and the sections of the ticket's Outline PRD that hold open questions and acceptance criteria; Figma links are listed, never read. Reports what remains in six groups — ‼️ critical (priority Highest/High, holding up other open work, or a question awaiting the user), 🔓 newly unblocked since the last run, ✅ ready to take now, 🚫 blocked (and by what), ⬜ still open in the PRD (unsettled questions, acceptance criteria no ticket carries), and the count already done. Jira's Blocks links are hard edges; anything read from a Relates link, a comment or the PRD is marked inferred. Read-only — never writes to the tracker or to Outline.
+description: Use when the user runs /legolas [TICKET-ID] [--layer web,app], or asks what is still left to do on the ticket the current branch follows. Reads the Jira ticket, its parent, its children and siblings, every issue link, and the sections of the ticket's Outline PRD that hold open questions and acceptance criteria; Figma links are listed, never read. Reports what remains in six groups — ‼️ critical (priority Highest/High, holding up other open work, or a question awaiting the user), 🔓 newly unblocked since the last run, ✅ ready to take now, 🚫 blocked (and by what), ⬜ still open in the PRD (unsettled questions, acceptance criteria no ticket carries), and the count already done. Jira's Blocks links are hard edges; anything read from a Relates link, a comment or the PRD is marked inferred. With --layer, other layers' tickets appear only where they hold up yours. Read-only — never writes to the tracker or to Outline.
 purpose: Reports what remains on a ticket and its family, and what to take first.
 user_invocable: true
 stage: plan
@@ -32,13 +32,18 @@ Route the key's prefix through `tracker_routing.md`
 Only Jira is supported; a key routed to YouTrack draws one line saying so, and
 stops. An unmapped prefix is tried as Jira.
 
+`--layer <a,b>` names the user's own layers (`web,app`, `be`). Pass it on
+only when the user gave it; never guess one from the repo. Without it, step
+6 does not apply and the whole family is reported.
+
 ## 2. Fetch
 
-    ~/.claude/hooks/legolas-fetch.sh <KEY>
+    ~/.claude/hooks/legolas-fetch.sh <KEY> [--layer <a,b>]
 
 One JSON object (the docstring of `hooks/legolas_fetch.py` holds the shape).
 Exit `2` (not configured) or `4` (Jira failed, or no such ticket): print the
-`error` field in one line and stop. Exit `1`: the key was malformed.
+`error` field in one line and stop. Exit `1`: the key or the arguments were malformed (`--layer` takes one
+comma-separated word, no spaces); print the usage line and stop.
 
 What it carries that this skill reads:
 
@@ -47,6 +52,10 @@ What it carries that this skill reads:
   `holds_up`, `related_open`, `critical` and `critical_reasons`. A status the
   team counts as done enough (the board's `ac-done-statuses.json`) is `done`,
   and frees whatever waited on it.
+- Under `--layer`: `layers`, each item's `layers`, `shown` and (for shown
+  open children and siblings) `comments`, `classification.other_layers`,
+  `assignee` on `waits_on` and `related_open` entries, and `unblocked` limited
+  to shown items.
 - `me` — the user's Jira display name. `comments` — the ticket's own thread,
   newest last, each with `author_is_me`.
 - `urls` — every link found, tagged `jira`, `outline`, `figma` or `other`,
@@ -62,15 +71,19 @@ What it carries that this skill reads:
 - `snapshot_error` — present when that write failed. Name it in one line; the
   rest of the report still stands.
 
-## 3. Read the ticket's own thread
+## 3. Read the threads
 
 Jira records a hard dependency only as a `Blocks`-type link; many teams link
-with `Relates` and say the rest in comments. For the ticket itself only
-(`role: self`) — siblings' and children's comments are not fetched:
+with `Relates` and say the rest in comments. Read the ticket itself
+(`role: self`) and, under `--layer`, every item that carries its own
+`comments` (shown open children and siblings). Without `--layer` those are not
+fetched. "This ticket" below means whichever item's thread is being read:
 
 - **Soft waits.** Read each `related_open` entry beside the `comments`. A
   comment saying this ticket needs that one first ("等後端", "after the API
-  lands", "需要 X 先完成") makes it a wait. A later comment saying the other
+  lands", "需要 X 先完成") makes it a wait. Under `--layer` only, a comment
+  that says the item is waiting but names no linked ticket ("等後端") is a wait too: write what the
+  comment names (`waits on 後端 (inferred)`). A later comment saying the other
   side is ready ("後端已寫完", "merged", "API is up") lifts it.
 - **Questions put to you.** A comment that asks the user something (mentions
   `me`, or says "請你回答", "can you confirm", "要你決定") with no later
@@ -200,6 +213,42 @@ backend ticket is done yet: ABC-21 is still in progress.)
 - **Nothing open:** only when every group, ⬜ included, is empty — one line
   saying the family and its PRD have nothing left, and the done count.
 
+## 6. Layer view (only with `--layer`)
+
+The classification already marks each item `shown` and counts the rest in
+`other_layers.open`. These rules override step 5 where they
+differ:
+
+- **Groups list shown items only.** A hidden item never has its own line.
+- **The done count covers the whole family.** Keep step 3's "done, but not
+  usable" note for a hidden ticket only when a shown item builds on it.
+- **A hidden blocker is written on the line it holds**, with its status and
+  assignee: `waits on ABC-21 [BE] (In Progress · Mina)`. Say `unassigned`
+  when `assignee` is null, and `assignee not read` when the field is absent.
+  A wait that names no ticket has neither status nor assignee.
+- **An inferred wait counts the same.** A shown item a comment says is waiting
+  leaves ✅ and 🔓 for 🚫 (or stays under ‼️), marked `(inferred)`.
+- **Untagged is not hidden.** A shown item with empty `layers` is marked
+  `layer unknown`.
+- **Top line** adds the view: `view: WEB, APP`.
+- **PRD open questions:** list a row when its owner is `me`, one of the
+  selected layers, or empty. `前端`/`frontend` counts when `WEB` or `APP` is
+  selected (wider than step 4's mapping, and for this filter only). Count the
+  rest, including rows owned by another named person, in
+  the footer.
+- **Uncovered acceptance criteria:** list only the selected layers' lines;
+  count the others in the footer.
+- **Footer** adds one line:
+  `Other layers: N open · M blockers outside this view (KEY, …)`.
+  N is `other_layers.open`. M counts the distinct tickets written as blockers
+  on listed lines that are not shown family items, inferred ones included and
+  outside-family ones too. Then the PRD rows not listed.
+- **Nothing open** means nothing in the shown groups; the footer line still
+  prints.
+
+The snapshot records the whole family either way, so a 🔓 on a hidden item
+spent by a `--layer` run does not return on the next plain run.
+
 ## Notes
 
 - **Read-only against Jira and Outline.** GET requests and Seshat read tools
@@ -208,8 +257,10 @@ backend ticket is done yet: ABC-21 is still in progress.)
 - **Only Blocks-type links are hard edges.** On the PSG project, 59 tickets
   carried one in the 90 days to 2026-12-08, against 264 with `Relates`, so
   expect the inferred edges of step 3 to carry much of the picture.
-- **Siblings' blocks come from their links alone.** Their comments are not
-  fetched; read one by hand when its state looks wrong.
+- **Without `--layer`, siblings' blocks come from their links alone.** Their
+  comments are not fetched; read one by hand when its state looks wrong.
+- **Layers come from square-bracket tags in the summary** (`[BE]`, `[WEB]`,
+  `[APP]`, or one passed to `--layer`). Components and labels are not read.
 - **A SessionStart nudge points here.** `hooks/legolas-nudge.py` reads the
   branch and the snapshot file only, never the network, and adds one line to
   a new session on a ticket branch that this skill has never looked at, or

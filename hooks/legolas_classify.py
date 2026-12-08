@@ -22,16 +22,29 @@ skill's call to make, from the comments, and the skill marks it inferred.
 Critical items lead; then the ticket itself, its children, its siblings; key
 order within each.
 
+With `layers` (the caller's, e.g. ("web", "app")), each item also carries
+`layers`, the layer tags in square brackets in its summary, and `shown`. A tag
+counts as a layer when it is in KNOWN_LAYERS or among the caller's; any other
+bracket ([Bug]) is not one. Shown: the ticket itself, an item assigned to the
+user, one with no layer tag, or one tagged with a caller's layer. The result
+adds `other_layers`: {"open": how many hidden items are still open}. waits_on and related_open entries gain the
+other ticket's `assignee` when it is a family member. Nothing is removed from `items`.
+
 Platforms: any — Python 3 standard library only.
 """
+
+import re
 
 DONE_CATEGORY = "done"
 CRITICAL_PRIORITIES = ("Highest", "High")
 STATE_DONE = "done"
 STATE_BLOCKED = "blocked"
 STATE_READY = "ready"
-ROLE_ORDER = ("self", "child", "sibling")
+ROLE_SELF = "self"
+ROLE_ORDER = (ROLE_SELF, "child", "sibling")
 COUNT_CRITICAL = "critical"
+KNOWN_LAYERS = ("BE", "WEB", "APP")
+BRACKET_TAG = re.compile(r"\[([^\[\]]+)\]")
 
 
 def is_open(entry, done_enough):
@@ -85,10 +98,32 @@ def tally(items):
     return counts
 
 
-def classify(answer, done_enough=()):
-    members = [(answer, "self")]
+def layers_of(summary, selected):
+    tags = [tag.strip().upper() for tag in BRACKET_TAG.findall(summary or "")]
+    return [tag for tag in tags if tag in KNOWN_LAYERS or tag in selected]
+
+
+def view_through(items, selected):
+    """Mark what the caller's layers show, and count the open items it hides."""
+    assignees = {entry["key"]: entry["assignee"] for entry in items}
+    for entry in items:
+        tags = layers_of(entry["summary"], selected)
+        mine = entry["role"] == ROLE_SELF or entry["assignee_is_me"]
+        entry["layers"] = tags
+        entry["shown"] = bool(mine or not tags or set(tags) & selected)
+        for other in entry["waits_on"] + entry["related_open"]:
+            if other["key"] in assignees:
+                other["assignee"] = assignees[other["key"]]
+    return {"open": sum(not e["shown"] and e["state"] != STATE_DONE for e in items)}
+
+
+def classify(answer, done_enough=(), layers=()):
+    members = [(answer, ROLE_SELF)]
     members += [(child, "child") for child in answer.get("children") or []]
     members += [(sibling, "sibling") for sibling in answer.get("siblings") or []]
     items = [sorted_item(entry, role, done_enough) for entry, role in members]
     items.sort(key=lambda e: (not e["critical"], ROLE_ORDER.index(e["role"]), key_number(e["key"])))
-    return {"items": items, "counts": tally(items)}
+    result = {"items": items, "counts": tally(items)}
+    if layers:
+        result["other_layers"] = view_through(items, {layer.upper() for layer in layers})
+    return result

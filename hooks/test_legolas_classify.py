@@ -156,5 +156,69 @@ class FamilyTest(unittest.TestCase):
         self.assertEqual(expected, result["counts"])
 
 
+def tagged(key, summary, mine=False, **kwargs):
+    entry = item(key, **kwargs)
+    entry.update({"summary": summary, "assignee": "Larry" if mine else "Mina", "assignee_is_me": mine})
+    return entry
+
+
+class LayerTest(unittest.TestCase):
+    LAYERS = ("web", "app")
+
+    def shown(self, siblings, self_item=None):
+        data = answer(self_item or tagged("PSG-1", "[WEB] page"), siblings=siblings)
+        result = legolas_classify.classify(data, layers=self.LAYERS)
+        return [e["key"] for e in result["items"] if e["shown"]]
+
+    def test_without_layers_no_layer_fields_are_added(self):
+        expected = (False, False)
+        result = legolas_classify.classify(answer(tagged("PSG-1", "[BE] api")))
+        self.assertEqual(expected, ("shown" in result["items"][0], "other_layers" in result))
+
+    def test_another_layers_item_is_hidden_and_a_selected_one_shown(self):
+        expected = ["PSG-1", "PSG-3"]
+        self.assertEqual(expected, self.shown([tagged("PSG-2", "[BE] api"), tagged("PSG-3", "[APP] screen")]))
+
+    def test_one_selected_tag_among_several_is_enough(self):
+        expected = ["PSG-1", "PSG-2"]
+        self.assertEqual(expected, self.shown([tagged("PSG-2", "[BE][web] both")]))
+
+    def test_unknown_layer_and_my_own_items_are_shown(self):
+        expected = ["PSG-1", "PSG-2", "PSG-3", "PSG-4"]
+        siblings = [tagged("PSG-2", "no tag"), tagged("PSG-3", "[Bug] crash"), tagged("PSG-4", "[BE] mine", mine=True)]
+        self.assertEqual(expected, self.shown(siblings))
+
+    def test_the_ticket_itself_is_always_shown(self):
+        expected = ["PSG-1"]
+        self.assertEqual(expected, self.shown([], self_item=tagged("PSG-1", "[BE] api")))
+
+    def test_a_layer_passed_in_is_recognised_as_a_layer(self):
+        expected = [False, True]
+        data = answer(tagged("PSG-1", "x"), siblings=[tagged("PSG-2", "[WEB] a"), tagged("PSG-3", "[QA] b")])
+        result = by_key(legolas_classify.classify(data, layers=("qa",)))
+        self.assertEqual(expected, [result["PSG-2"]["shown"], result["PSG-3"]["shown"]])
+
+    def test_only_hidden_open_items_are_counted(self):
+        expected = {"open": 2}
+        mine = tagged("PSG-1", "[WEB] page", links=[link("PSG-2", "waits_on", "new")])
+        siblings = [tagged("PSG-2", "[BE] api"), tagged("PSG-3", "[BE] job"), tagged("PSG-4", "[BE] old", category="done")]
+        result = legolas_classify.classify(answer(mine, siblings=siblings), layers=self.LAYERS)
+        self.assertEqual(expected, result["other_layers"])
+
+    def test_a_related_family_ticket_carries_its_assignee(self):
+        expected = "Mina"
+        mine = tagged("PSG-1", "[WEB] page", links=[link("PSG-2", None, "new", "relates to")])
+        data = answer(mine, siblings=[tagged("PSG-2", "[BE] api")])
+        result = by_key(legolas_classify.classify(data, layers=self.LAYERS))
+        self.assertEqual(expected, result["PSG-1"]["related_open"][0]["assignee"])
+
+    def test_a_blocker_in_the_family_carries_its_assignee(self):
+        expected = "Mina"
+        mine = tagged("PSG-1", "[WEB] page", links=[link("PSG-2", "waits_on", "new")])
+        data = answer(mine, siblings=[tagged("PSG-2", "[BE] api")])
+        result = by_key(legolas_classify.classify(data, layers=self.LAYERS))
+        self.assertEqual(expected, result["PSG-1"]["waits_on"][0]["assignee"])
+
+
 if __name__ == "__main__":
     unittest.main()
