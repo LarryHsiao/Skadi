@@ -24,8 +24,8 @@ never touches the network.
 ## Steps
 
 - [x] Fetch hook: ticket, parent, children, siblings, issue links, remote links,
-      priority, and URLs found in descriptions and comments, as JSON; offline tests
-- [x] Classify from Jira alone (‼️ ✅ 🚫); `skills/legolas/SKILL.md`
-- [x] Snapshot per ticket in Skadi state; derive 🔓 from the previous one
-- [x] Read Outline PRD links through Seshat; derive ⬜
-- [x] SessionStart nudge: on a ticket branch with no snapshot, or one older than 24h
+      priority, and URLs found in descriptions and comments, as JSON; offline tests <!-- sha: 3f63539 -->
+- [x] Classify from Jira alone (‼️ ✅ 🚫); `skills/legolas/SKILL.md` <!-- sha: 3f63539 -->
+- [x] Snapshot per ticket in Skadi state; derive 🔓 from the previous one <!-- sha: 3f63539 -->
+- [x] Read Outline PRD links through Seshat; derive ⬜ <!-- sha: 3f63539 -->
+- [x] SessionStart nudge: on a ticket branch with no snapshot, or one older than 24h <!-- sha: 3f63539 -->
