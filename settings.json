@@ -54,6 +54,7 @@
       "Bash(~/.claude/hooks/jira-daily.sh:*)",
       "Bash(~/.claude/hooks/halbarad-jira.sh:*)",
       "Bash(~/.claude/hooks/halbarad-forge.sh:*)",
+      "Bash(~/.claude/hooks/legolas-fetch.sh:*)",
       "Bash(~/.claude/hooks/galadriel-render.py:*)",
       "Bash(~/.claude/hooks/mirror-server.py:*)",
       "Bash(~/.claude/hooks/appgrowth.py:*)",
@@ -360,6 +361,10 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/pengolodh-inject.sh"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/legolas-nudge.py"
           }
         ]
       }
