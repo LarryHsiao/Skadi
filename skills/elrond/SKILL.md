@@ -24,7 +24,8 @@ Planning Huginn (2026-12-08) showed two failure patterns:
 2. **Every correction of substance came from the user's follow-up questions,
    not from the model.** The model checked thoroughly *inside* the frame it was
    given and did not question the frame. This repeats the pattern recorded in
-   the knowledge base at `work/claude-failures/recheck-the-prototype-premise.md`.
+   the knowledge base at
+   `work/claude-failures/recheck-the-prototype-premise.md`.
 
 Step 7 (the challenge round) exists to fix pattern 2: the model asks the
 user's kind of question itself, before the user has to.
@@ -44,22 +45,24 @@ a neighbouring project from memory.
 
 ## The sequence
 
-Run the steps in order. A step may be skipped only when its skip condition
-holds; write the skip and its reason into the output (step 8). Stop early when
-a kill criterion from step 0 fires.
+Run the steps in order. Skip a step only when its own skip condition holds,
+and carry the reason into the record (step 8). When a kill criterion from
+step 0 fires, stop and go straight to step 8 to record it.
 
 ### 0. Kill criteria — before anything else
 
 Ask the user for, or propose and get agreement on, 1–3 conditions under which
 the idea is dropped or narrowed. Each must be checkable.
 
-- Good: "If 3 of 5 people asked have never missed a deadline of this kind, drop it."
+- Good: "If 3 of 5 people asked have never missed a deadline of this kind,
+  drop it."
 - Bad: "If it doesn't seem useful." (not checkable)
 
 Precedent: `personal/projects/active/tw-revenue-drift-experiment.md`,
 section 停損條件 — "decided in advance, not changed afterwards".
 
-Record them; they are re-read at the end of every later step.
+Record them, and re-read them at the end of every later step: each one has
+fired, not fired, or is still unverified.
 
 ### 1. Who and what pain — and the cheapest evidence of demand
 
@@ -107,11 +110,9 @@ Skip if the idea needs no outside data.
 - Split every figure into **measured** (counted today) and **assumed** (token
   rate, output length, price). Label each one.
 - Quote model prices from the `claude-api` skill's table, with its cache date.
-- **Only if the idea uses AI:** for each feature, ask whether it adds a
-  per-user AI call. A feature whose cost grows with users is a design
-  decision to make now, not later.
-
-Skip the AI part if the idea uses no AI.
+- **Only if the idea uses AI** (otherwise skip this bullet): for each
+  feature, ask whether it adds a per-user AI call. A feature whose cost grows
+  with users is a design decision to make now, not later.
 
 ### 5. Boundaries with existing projects and decisions
 
@@ -173,21 +174,26 @@ failure. If no answer changes anything, say so in one line.
   directory for each candidate before proposing it. Report any existing use.
 - **Recording:** write a dated section into the idea's note via `/remember`
   (update the existing note; do not create a second one). It must contain:
-  - the kill criteria and their status;
-  - each step's result, or its skip reason;
+  - the kill criteria and their status (fired / not fired / unverified);
+  - each step's result, or its skip reason, or "not reached" after an early
+    stop;
   - a clear split between **settled** (the user said so in this session) and
-    **proposed** (everything else). Never mark a proposal settled.
+    **proposed** (everything else) — never mark a proposal settled;
   - every `unverified` item with the cheapest way to verify it.
 
 ## Output in chat
 
 Lead with the verdict: **build**, **narrow** (name the narrower version),
 **verify first** (name the one check that decides it), or **drop**. Then the
-step table:
+step table, one row per step 0–8; a skipped step shows its skip reason as its
+result:
 
 | Step | Result | Status |
 |---|---|---|
 | 0 Kill criteria | … | ✅ / ⬜ / 🚫 |
+
+Status: ✅ done · ⬜ not done, skipped, or unverified · 🚫 blocked, or the
+idea killed here.
 
 Then the challenge-round questions whose answers changed the plan.
 
