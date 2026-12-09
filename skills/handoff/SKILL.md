@@ -95,6 +95,18 @@ and newlines stay clean:
 printf '%s' "<message>" | ~/.claude/hooks/handoff.sh send <channel> [--from <label>]
 ```
 
+A short one-line message may instead be passed as words after the channel,
+quoted as one argument so the shell neither splits nor expands it:
+
+```bash
+~/.claude/hooks/handoff.sh send <channel> [--from <label>] "<message>"
+```
+
+When words are given, stdin is not read, so the call returns at once even
+with stdin left open. Keep to the pipe for a multi-line or quote-heavy
+message. Either way, an empty body is refused with exit 2 and no file is
+written.
+
 Show the hook's one-line confirmation to the user.
 
 ### Baton mode — `send` with no message
