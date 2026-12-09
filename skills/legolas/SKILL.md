@@ -77,7 +77,9 @@ Jira records a hard dependency only as a `Blocks`-type link; many teams link
 with `Relates` and say the rest in comments. Read the ticket itself
 (`role: self`) and, under `--layer`, every item that carries its own
 `comments` (shown open children and siblings). Without `--layer` those are not
-fetched. "This ticket" below means whichever item's thread is being read:
+fetched. "This ticket" below means whichever item's thread is being read. The
+last check, landed blockers, reads git and the forge instead of a thread, and
+covers the whole family either way:
 
 - **Soft waits.** Read each `related_open` entry beside the `comments`. A
   comment saying this ticket needs that one first ("等後端", "after the API
@@ -94,9 +96,26 @@ fetched. "This ticket" below means whichever item's thread is being read:
   counted `done` is still a draft PR, unmerged, or not yet on dev is noted
   beside the done count. It stays counted done; the note says not to build on
   it blind.
+- **Landed blockers.** Jira status and links can lag the code. For each item
+  the classification marks `blocked`, take each key in its `waits_on`; for
+  each `critical` item that holds others up, take its own key. Check whether
+  that blocker's work already stands on the current branch:
+  `git log --merges -E --grep='<KEY>([^0-9]|$)' HEAD`, or
+  `gh pr list --state merged --search '<KEY>' --json number,baseRefName,mergedAt`,
+  keeping only PRs whose `baseRefName` is the current branch or a branch whose
+  tip is an ancestor of `HEAD`. A merge into any other branch does not count.
+  When one is found, that wait is lifted. A blocked item whose waits are all
+  lifted moves to ✅, unless it is critical for another reason. The blocker
+  drops `holds up` from its critical reasons, and leaves ‼️ when no other
+  reason remains. Mark each lifted line with the PR, not a comment:
+  `(inferred — PR #39 merged into <branch> 11-16, Jira still In Review)`.
+  A merge does not prove the work complete, so the blocker keeps its Jira
+  state (it is not counted done), and the footer adds one line naming it:
+  `Jira status looks stale`.
 
 Every call made here is **inferred**: mark it `(inferred)` and quote the
-comment's author, date and the words that decided it. Never present it as
+comment's author, date and the words that decided it (for a landed blocker,
+the PR, its base and merge date instead). Never present it as
 Jira's own.
 
 ## 4. Read the PRD
@@ -207,7 +226,8 @@ backend ticket is done yet: ABC-21 is still in progress.)
   priority, or the assignee (`you` when `assignee_is_me`).
 - **Footer:** the done count and any done-but-not-usable note; each PRD by
   title, read or not, with the acceptance count and the pointer to
-  **/mandos**; the Figma links as names only; then `truncated` entries and any
+  **/mandos**; the Figma links as names only; any `Jira status looks stale`
+  line from step 3's landed blockers; then `truncated` entries and any
   `snapshot_error`. Under 🔓, the first time it appears in a session, add one
   line: shown once, a run straight after will not repeat it.
 - **Nothing open:** only when every group, ⬜ included, is empty — one line
@@ -256,7 +276,10 @@ spent by a `--layer` run does not return on the next plain run.
   profile's Skadi state.
 - **Only Blocks-type links are hard edges.** On the PSG project, 59 tickets
   carried one in the 90 days to 2026-12-08, against 264 with `Relates`, so
-  expect the inferred edges of step 3 to carry much of the picture.
+  expect the inferred edges of step 3 to carry much of the picture. A hard
+  edge can still be lifted, inferred, when the blocker's PR has merged into
+  the current branch (step 3, landed blockers); Jira stays the only hard
+  source, and git or the forge is named on the line.
 - **Without `--layer`, siblings' blocks come from their links alone.** Their
   comments are not fetched; read one by hand when its state looks wrong.
 - **Layers come from square-bracket tags in the summary** (`[BE]`, `[WEB]`,
