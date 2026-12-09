@@ -62,7 +62,15 @@ check_has "the reminder names the handoff send target" "/handoff send worklog-in
 check_has "the reminder names the closed set of categories" '`work`, `personal`' "$out"
 check_has "the reminder forbids skipping the entry to dodge the choice" "never skip the entry" "$out"
 check_has "the reminder says to fail soft, never block the report" "never let it block the actual completion report" "$out"
-check_has "the reminder exempts read-only and nothing-done turns" "Skip entirely for read-only turns" "$out"
+check_has "the reminder skips only turns that finished nothing" "Skip only turns that finished nothing" "$out"
+check_has "the reminder counts work with no file change" "no file changed" "$out"
+check_has "the reminder names a deploy as work" "a deploy or promotion" "$out"
+check_has "the reminder says the session sends it itself" "Send it yourself" "$out"
+# The old clause let a deploy with no diff read as "read-only", so no entry
+# was sent; it must be gone, not merely joined by the new wording.
+expected_old_clause_absent="absent"
+check "the old read-only skip clause is gone" "$expected_old_clause_absent" \
+  "$(printf '%s' "$out" | grep -qF "Skip entirely for read-only turns" && echo present || echo absent)"
 
 # ── 4 · a personal repo outside the work root: ALSO fires, category `personal` ──
 # This is the heart of the change — the old contract went silent here, losing
