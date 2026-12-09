@@ -251,6 +251,30 @@ check "no reply-channel field outside a repo" "$expected_no_reply" \
 "$HOOK" clear inbox2 --all --confirm >/dev/null
 rm -rf "$tmp_norepo"
 
+# 22. Words after the channel are the body; stdin is not read for it. A
+#     caller whose stdin is left open (a Bash tool call) would otherwise hang
+#     in cat, and words passed as arguments used to be dropped silently.
+printf 'from stdin' | "$HOOK" send argbody --from argsender words as the body >/dev/null
+expected_argbody="words as the body"
+check "words after the channel are the body" "$expected_argbody" \
+  "$("$HOOK" read argbody | grep -v '^$' | tail -n 1)"
+"$HOOK" clear argbody --all --confirm >/dev/null
+
+# 23. Flags may stand among the body words; only the words reach the body.
+printf '' | "$HOOK" send argflags hello --from flagsender there >/dev/null
+expected_argflags="hello there|from: flagsender"
+check "flags among body words are parsed out" "$expected_argflags" \
+  "$("$HOOK" read argflags | grep -v '^$' | tail -n 1)|$("$HOOK" read argflags | grep '^from:')"
+"$HOOK" clear argflags --all --confirm >/dev/null
+
+# 24. An empty body (no words, empty stdin) is refused: non-zero exit, a
+#     line on stderr, and no file written.
+printf '' | "$HOOK" send emptybody >/dev/null 2>"$TMP/empty.err"
+empty_rc=$?
+expected_empty="2|1|0"
+check "empty body is refused and writes nothing" "$expected_empty" \
+  "$empty_rc|$(grep -c 'empty' "$TMP/empty.err")|$(message_count "$HANDOFF_ROOT/emptybody")"
+
 # Note: baton mode (/handoff send <channel> with no message) is the SKILL's
 # job — it composes the body and pipes it to `send`, which this suite already
 # covers. The composition itself is model-authored and cannot be shell-tested.

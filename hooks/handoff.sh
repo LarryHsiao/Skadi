@@ -10,7 +10,7 @@
 # session) has no other way to route a reply back to a specific sender.
 #
 # Usage:
-#   handoff.sh send <channel> [--from <label>] [--session <id>]  # body on stdin
+#   handoff.sh send <channel> [--from <label>] [--session <id>] [message...]  # body: the words, else stdin
 #   handoff.sh read <channel> [--older-than <Nd>]  # print thread, oldest -> newest
 #   handoff.sh list                              # channels: name<TAB>count<TAB>last
 #   handoff.sh clear <channel> [--older-than <Nd>] [--all] --confirm  # prune/remove
@@ -136,17 +136,27 @@ repo_channel() {
 }
 
 cmd_send() {
-  local channel="" from="" sidarg=""
+  local channel="" from="" sidarg="" words=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --from) from="${2:-}"; shift 2 ;;
       --from=*) from="${1#--from=}"; shift ;;
       --session) sidarg="${2:-}"; shift 2 ;;
       --session=*) sidarg="${1#--session=}"; shift ;;
-      *) [ -z "$channel" ] && channel="$1"; shift ;;
+      *)
+        if [ -z "$channel" ]; then channel="$1"
+        else words="${words:+$words }$1"; fi
+        shift ;;
     esac
   done
-  [ -n "$channel" ] || { echo "usage: handoff.sh send <channel> [--from <label>]" >&2; exit 2; }
+  [ -n "$channel" ] || { echo "usage: handoff.sh send <channel> [--from <label>] [message...]" >&2; exit 2; }
+
+  # Words after the channel are the body, and stdin is then never read: a
+  # caller whose stdin is left open would hang in cat. With no words, the
+  # body comes from stdin. An empty body is refused before anything is written.
+  local body
+  if [ -n "$words" ]; then body="$words"; else body="$(cat)"; fi
+  [ -n "$body" ] || { echo "handoff.sh send: empty message body; pass it as words after the channel or on stdin" >&2; exit 2; }
 
   channel="$(sanitize "$channel")"
   local sid
@@ -171,8 +181,6 @@ cmd_send() {
   local reply
   reply="$(repo_channel 2>/dev/null)" || reply=""
 
-  local body
-  body="$(cat)"
   {
     printf -- '---\n'
     printf 'from: %s\n' "$from"
@@ -446,7 +454,7 @@ main() {
     ""|help|-h|--help)
       cat <<'EOF'
 usage:
-  handoff.sh send <channel> [--from <label>]   # message body on stdin
+  handoff.sh send <channel> [--from <label>] [message...]   # body: the words, else stdin
   handoff.sh read <channel> [--older-than <Nd>]
   handoff.sh list
   handoff.sh clear <channel> [--older-than <Nd>] [--all] --confirm
