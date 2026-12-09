@@ -1,24 +1,53 @@
 ---
 name: remember
-description: Use when the user wants to save knowledge to their personal knowledge-base repo — from any repo, not just that repo itself. Determines category, suggests sub-categories, and writes the note into the knowledge-base repo (its location is machine-specific, read from ~/.skadi/memory-repo.md — never hardcoded).
-purpose: Saves knowledge to the personal knowledge-base repo.
+description: Use when the user wants to save knowledge to their personal knowledge-base repo, or runs /remember recall <question> to look something up in it — from any repo, not just that repo itself. Saving determines category, suggests sub-categories, and writes the note into the knowledge-base repo; recall searches the notes and answers from them, citing each path, and writes nothing. The repo's location is machine-specific, read from ~/.skadi/memory-repo.md — never hardcoded.
+purpose: Saves knowledge to the personal knowledge-base repo, and recalls it.
 user_invocable: true
-args: "[topic or content to remember]"
+args: "[topic or content to remember] | recall <question or topic>"
 stage: desk
 composes: handoff:dispatch
 ---
 
-# Remember — Save Knowledge to the Knowledge Base
+# Remember — Save and Recall Knowledge in the Knowledge Base
 
-This skill writes into the personal **knowledge-base repo** — the same repo the
-Memory Bootstrap rule in CLAUDE.md reads from — regardless of the current
-working directory. Every search, write, and git action below targets that
+This skill saves to, and recalls from, the personal **knowledge-base repo** —
+the same repo the Memory Bootstrap rule in CLAUDE.md reads from — regardless of
+the current working directory. Every search, read, write, and git action below
+targets that
 repo's root, resolved in Step 0, never the cwd. The repo's location and name
 are per-machine detail, never hardcoded here.
 
 ## Arguments
 
-- Optional free-text: the topic or content the user wants to remember
+- `recall <question or topic>` — the first word `recall` selects the read
+  path in *Verb: recall* below. Nothing is written.
+- Otherwise, optional free-text: the topic or content the user wants to
+  remember, saved by the workflow below. To save a note that itself begins
+  with the word "recall", quote it.
+
+## Verb: recall
+
+Read-only. Answers a question from the notes already in the knowledge-base
+repo. No Write or Edit, no git command, no handoff send.
+
+1. **Resolve the root** exactly as Step 0 below does, up to but not including
+   *Then check whether this session may write to it* (`MEMORY_REPO_ROOT`,
+   then `~/.skadi/memory-repo.md`; ask once and record it if both are empty;
+   stop if the path does not exist). Skip that write-access check: reading
+   needs none.
+2. **Search.** Take the question's key terms (names, tools, error strings;
+   drop filler words) and Grep `$MEMORY_REPO_ROOT` case-insensitively over
+   `*.md`, excluding `.git/`, one search per term listing matching files.
+   Rank files by how many terms they hold, a term
+   in the filename or `# Title` counting above one in the body.
+3. **No match** → one line naming the terms searched and the root, and stop.
+   Do not answer from general knowledge as if it came from the notes.
+4. **List** up to 5 matches, each as its path relative to the root and its
+   `# Title`.
+5. **Read** the best 1–3 in full and answer the question from them. Cite the
+   relative path beside each claim drawn from a note, and carry a note's
+   `*Captured: YYYY-MM-DD*` date when it has one, so an old note reads as
+   old. Where the notes do not settle the question, say what they leave open.
 
 ## Workflow
 
