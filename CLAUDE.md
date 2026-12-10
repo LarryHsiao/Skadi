@@ -391,6 +391,7 @@ Read when the tool is in play (not auto-loaded):
 - Secrets: `docs/tools/secrets.md`
 - jq: `docs/tools/jq.md`
 - iOS Simulator: `docs/tools/ios-simulator.md`
+- Flutter screenshots (sample photos, CJK fonts, rendering without a device): `docs/tools/flutter-screenshots.md`
 
 ## Workflow
 
