@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -161,39 +162,169 @@ class Size(unittest.TestCase):
         self.assertEqual(expected, prc.classify(r)["size"])
 
 
-class Summary(unittest.TestCase):
-    def record(self, size, state="merged", human=0, verdict_rows=None):
-        verdicts = [] if verdict_rows is None else [{"created_at": "t", "rows": verdict_rows}]
-        return {"state": state, "size": size, "human": [{}] * human, "verdicts": verdicts}
+def human_item(path="lib/a.dart", line=3, body="why?"):
+    return {"kind": "thread", "path": path, "line": line, "body": body}
 
+
+def row(severity="nice", text="`lib/a.dart` — name the literal"):
+    return {"severity": severity, "text": text}
+
+
+def record(size=50, state="merged", human=(), verdicts=(), groups=None):
+    rec = {"state": state, "size": size, "human": list(human),
+           "verdicts": [{"created_at": f"2026-12-0{i + 1}T00:00:00Z", "rows": list(rows)} for i, rows in enumerate(verdicts)]}
+    if groups is not None:
+        rec["groups"] = groups
+    return rec
+
+
+class Summary(unittest.TestCase):
     def test_bucket_boundaries(self):
         expected = ["small", "medium", "medium", "large"]
         self.assertEqual(expected, [prc.bucket(n) for n in (199, 200, 400, 401)])
 
     def test_case10_open_and_closed_counted_but_not_averaged(self):
         prs = {
-            "a": self.record(50, human=2),
-            "b": self.record(50, state="open", human=9),
-            "c": self.record(50, state="closed", human=9),
+            "a": record(human=[human_item()] * 2, groups=[{"human": [0], "rows": []}, {"human": [1], "rows": []}]),
+            "b": record(state="open", human=[human_item()] * 9),
+            "c": record(state="closed", human=[human_item()] * 9),
         }
         summary = prc.summarize(prs, failed=1)
-        expected = {"open": 1, "closed": 1, "failed": 1, "small_n": 1, "small_human": 2}
+        expected = {"open": 1, "closed": 1, "failed": 1, "small_n": 1, "small_unique": 2}
         actual = {"open": summary["open"], "closed": summary["closed"], "failed": summary["failed"],
-                  "small_n": summary["buckets"]["small"]["prs"], "small_human": summary["buckets"]["small"]["human"]}
+                  "small_n": summary["buckets"]["small"]["prs"], "small_unique": summary["buckets"]["small"]["unique"]}
         self.assertEqual(expected, actual)
 
-    def test_mithrandir_counts_earliest_verdict_and_reviewed_denominator(self):
-        rows = [{"severity": "blocker", "text": "x"}, {"severity": "nit", "text": "y"}]
-        prs = {"a": self.record(300, verdict_rows=rows), "b": self.record(300)}
-        medium = prc.summarize(prs, failed=0)["buckets"]["medium"]
-        expected = {"prs": 2, "reviewed": 1, "mithrandir": 2, "severity": {"blocker": 1, "nice": 0, "nit": 1}}
-        self.assertEqual(expected, {k: medium[k] for k in expected})
+    def test_groups_split_by_source_and_take_the_highest_severity(self):
+        rec = record(300, human=[human_item(), human_item()],
+                     verdicts=[[row("nice"), row("nit")], [row("blocker")]],
+                     groups=[{"human": [0], "rows": [[0, 0], [1, 0]]},   # both; nice + blocker -> blocker
+                             {"human": [1], "rows": []},                 # human only
+                             {"human": [], "rows": [[0, 1]]}])           # mithrandir only; nit
+        medium = prc.summarize({"a": rec, "b": record(300, groups=[])}, failed=0)["buckets"]["medium"]
+        expected = {"prs": 2, "reviewed": 1, "judged": 2, "unique": 3, "human_only": 1, "mithrandir_only": 1,
+                    "both": 1, "severity": {"blocker": 1, "nice": 0, "nit": 1}}
+        self.assertEqual(expected, medium)
 
-    def test_all_bucket_sums_every_merged_pr(self):
-        prs = {"a": self.record(10, human=1), "b": self.record(500, human=4)}
-        expected = (2, 5)
-        all_ = prc.summarize(prs, failed=0)["buckets"]["all"]
-        self.assertEqual(expected, (all_["prs"], all_["human"]))
+    def test_merged_pr_waiting_on_the_judge_is_pending_and_not_judged(self):
+        prs = {"a": record(10, human=[human_item()], verdicts=[[row()]])}
+        summary = prc.summarize(prs, failed=0)
+        expected = (1, 1, 0, 0)
+        all_ = summary["buckets"]["all"]
+        self.assertEqual(expected, (summary["pending"], all_["prs"], all_["judged"], all_["unique"]))
+
+
+JUDGE_STUB = """#!/usr/bin/env python3
+import os, sys, time
+prompt = sys.stdin.read()
+time.sleep(float(os.environ.get("JUDGE_SLEEP") or 0))
+with open(os.environ["JUDGE_CALLS"], "a", encoding="utf-8") as fh:
+    fh.write(prompt + "\\n=====\\n")
+if os.environ.get("JUDGE_FAIL"):
+    sys.exit(3)
+sys.stdout.write(os.environ.get("JUDGE_REPLY", ""))
+"""
+
+
+class Judge(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        stub = root / "judge.py"
+        stub.write_text(JUDGE_STUB, encoding="utf-8")
+        self.calls = root / "judge-calls.log"
+        self.saved = {k: os.environ.get(k)
+                      for k in ("PR_REVIEW_JUDGE_CMD", "JUDGE_CALLS", "JUDGE_REPLY", "JUDGE_FAIL", "JUDGE_SLEEP")}
+        os.environ.update(PR_REVIEW_JUDGE_CMD=f'"{sys.executable}" "{stub}"', JUDGE_CALLS=str(self.calls),
+                          JUDGE_REPLY="", JUDGE_FAIL="")
+
+    def tearDown(self):
+        for key, value in self.saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.tmp.cleanup()
+
+    def judge(self, records, reply="", fail=False):
+        os.environ.update(JUDGE_REPLY=reply, JUDGE_FAIL="1" if fail else "")
+        return prc.judge_records(records)
+
+    def prompts(self):
+        return self.calls.read_text(encoding="utf-8").split("\n=====\n")[:-1] if self.calls.exists() else []
+
+    def test_nothing_to_overlap_needs_no_judge(self):
+        recs = {"a": record(human=[human_item(), human_item()], verdicts=[[]]),
+                "b": record(verdicts=[[row(), row()]])}
+        pending = self.judge(recs)
+        expected = (0, 0, 2, 2)
+        self.assertEqual(expected, (pending, len(self.prompts()), len(recs["a"]["groups"]), len(recs["b"]["groups"])))
+
+    def test_union_across_two_verdicts(self):
+        recs = {"a": record(verdicts=[[row("nice", "`x` — retry missing"), row("nit")], [row("blocker", "`x` — refresh fails")]])}
+        self.judge(recs, reply='{"groups": [["M1", "M3"], ["M2"]]}')
+        expected = [{"human": [], "rows": [[0, 0], [1, 0]]}, {"human": [], "rows": [[0, 1]]}]
+        self.assertEqual(expected, recs["a"]["groups"])
+
+    def test_cross_source_overlap(self):
+        recs = {"a": record(human=[human_item(body="token 過期沒有重試"), human_item(body="rebase?")],
+                            verdicts=[[row("blocker", "`lib/login.dart` — token expiry not retried")]])}
+        self.judge(recs, reply='Here you go:\n{"groups": [["H1", "M1"], ["H2"]]}\n')
+        expected = [{"human": [0], "rows": [[0, 0]]}, {"human": [1], "rows": []}]
+        self.assertEqual(expected, recs["a"]["groups"])
+
+    def test_prompt_labels_carry_place_severity_and_review(self):
+        recs = {"a": record(human=[human_item(path="lib/login.dart", line=42, body="token\n過期")],
+                            verdicts=[[row("blocker", "`lib/login.dart` — retry")]])}
+        self.judge(recs, reply='{"groups": [["H1"], ["M1"]]}')
+        prompt = self.prompts()[0]
+        expected = (True, True)
+        self.assertEqual(expected, ("H1 [lib/login.dart:42] token 過期" in prompt,
+                                    "M1 [review 1 · blocker] `lib/login.dart` — retry" in prompt))
+
+    def test_invalid_replies_leave_the_pr_pending(self):
+        replies = ['{"groups": [["H1"]]}',                    # M1 missing
+                   '{"groups": [["H1", "M1"], ["M1"]]}',      # M1 twice
+                   '{"groups": [["H1"], ["M1"], ["M9"]]}',    # unknown key
+                   '{"groups": [["H1", "M1"], []]}',          # empty group
+                   '{"groups": [["H1"], [1]]}',               # non-string key
+                   '{"groups": [["H1"], [["M1"]]]}',          # nested list
+                   '{"groups": "H1 M1"}',                     # groups not a list
+                   '[["H1", "M1"]]',                          # top-level list
+                   'I could not decide.']                     # no JSON
+        outcomes = []
+        for reply in replies:
+            recs = {"a": record(human=[human_item()], verdicts=[[row()]])}
+            outcomes.append((self.judge(recs, reply=reply), "groups" in recs["a"]))
+        expected = [(1, False)] * len(replies)
+        self.assertEqual(expected, outcomes)
+
+    def test_judge_timeout_leaves_the_pr_pending(self):
+        recs = {"a": record(human=[human_item()], verdicts=[[row()]])}
+        os.environ["JUDGE_SLEEP"] = "3"
+        with unittest.mock.patch.object(prc, "JUDGE_TIMEOUT_SECONDS", 1):
+            outcome = (self.judge(recs, reply='{"groups": [["H1", "M1"]]}'), "groups" in recs["a"])
+        expected = (1, False)
+        self.assertEqual(expected, outcome)
+
+    def test_file_level_finding_shows_its_path_without_line(self):
+        recs = {"a": record(human=[human_item(path="lib/a.dart", line=0, body="split this file")],
+                            verdicts=[[row()]])}
+        self.judge(recs, reply='{"groups": [["H1"], ["M1"]]}')
+        expected = "H1 [lib/a.dart] split this file"
+        self.assertIn(expected, self.prompts()[0])
+
+    def test_judge_command_failure_leaves_the_pr_pending(self):
+        recs = {"a": record(human=[human_item()], verdicts=[[row()]])}
+        expected = (1, False)
+        self.assertEqual(expected, (self.judge(recs, fail=True), "groups" in recs["a"]))
+
+    def test_judged_and_open_prs_are_not_sent_again(self):
+        recs = {"a": record(human=[human_item()], verdicts=[[row()]], groups=[{"human": [0], "rows": [[0, 0]]}]),
+                "b": record(state="open", human=[human_item()], verdicts=[[row()]])}
+        self.judge(recs, reply='{"groups": [["H1", "M1"]]}')
+        expected = (0, False)
+        self.assertEqual(expected, (len(self.prompts()), "groups" in recs["b"]))
 
 
 GH_PAYLOAD = {"data": {"repository": {"pullRequest": {
@@ -265,8 +396,13 @@ class EndToEnd(unittest.TestCase):
         gh.chmod(gh.stat().st_mode | stat.S_IEXEC)
         self.calls = root / "calls.log"
         self.payload = root / "payload.json"
+        judge = root / "judge.py"
+        judge.write_text(JUDGE_STUB, encoding="utf-8")
+        # The sample PR has a human thread and a verdict, so it goes to the judge: never the real model.
         self.env = dict(os.environ, PULSE_DIR=str(self.pulse), CALLS=str(self.calls),
-                        PAYLOAD=str(self.payload), PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}")
+                        PAYLOAD=str(self.payload), PATH=f"{stubs}{os.pathsep}{os.environ['PATH']}",
+                        PR_REVIEW_JUDGE_CMD=f'"{sys.executable}" "{judge}"', JUDGE_CALLS=str(root / "judge.log"),
+                        JUDGE_REPLY='{"groups": [["H1", "M1"], ["M2"], ["M3"], ["M4"], ["M5"]]}', JUDGE_FAIL="")
         url = "https://github.com/o/r/pull/7"
         (self.pulse / "pr-registry.jsonl").write_text(
             json.dumps({"url": url, "forge": "github", "opened_at": "2026-12-01T00:00:00Z"}) + "\n", encoding="utf-8")
@@ -293,6 +429,14 @@ class EndToEnd(unittest.TestCase):
         second = self.run_collect()
         expected = (0, 1, 1)
         self.assertEqual(expected, (second.returncode, self.calls_made(), self.output()["summary"]["buckets"]["small"]["prs"]))
+
+    def test_merged_pr_is_judged_once_and_counted(self):
+        self.run_collect()
+        self.run_collect()
+        small = self.output()["summary"]["buckets"]["small"]
+        judge_runs = (Path(self.tmp.name) / "judge.log").read_text(encoding="utf-8").count("\n=====\n")
+        expected = (1, 5, 1, 4)
+        self.assertEqual(expected, (judge_runs, small["unique"], small["both"], small["mithrandir_only"]))
 
     def test_open_pr_is_queried_every_run(self):
         self.run_collect(state="OPEN")

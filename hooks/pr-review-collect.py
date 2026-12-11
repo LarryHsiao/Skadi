@@ -8,11 +8,13 @@ hooks opened) and writes ${PULSE_DIR}/pr-review.json:
 
   {"generated_at": "...",
    "thresholds": {"small_below": 200, "medium_max": 400},
-   "prs": {"<url>": {"state", "size", "human": [...], "verdicts": [...], "fetched_at"}},
+   "prs": {"<url>": {"state", "size", "human": [...], "verdicts": [...], "fetched_at",
+                     "groups": [{"human": [<index>], "rows": [[<verdict>, <row>]]}]}},
    "summary": {"buckets": {"small"|"medium"|"large"|"all":
-                 {"prs", "human", "reviewed", "mithrandir",
+                 {"prs", "reviewed", "judged", "unique",
+                  "human_only", "mithrandir_only", "both",
                   "severity": {"blocker", "nice", "nit"}}},
-               "open", "closed", "failed"}}
+               "open", "closed", "failed", "pending"}}
 
 Counting, per PR (rules C1-C6, R2 of the plan):
   - human: each review thread opened by someone other than the PR author and
@@ -23,7 +25,18 @@ Counting, per PR (rules C1-C6, R2 of the plan):
     Mithrandir's signature. Each `- ` row under `## To pass` is one issue, its
     severity the `###` group it sits in. Bless replies carry no signature.
   - size: added + deleted lines, lock files and generated code excluded.
-Bucket sums cover merged PRs only and take each PR's earliest verdict.
+
+De-duplication: every merged PR gets `groups`, each one distinct issue. When
+its findings could overlap (human comments beside verdict rows, or rows from
+two or more verdicts), a model groups the findings that name the same problem;
+otherwise every finding stands alone and no model is called. The judge is
+`claude -p --no-session-persistence --tools "" --model sonnet` (override with
+PR_REVIEW_JUDGE_CMD), called once per PR: the prompt goes in on stdin, and
+the reply must place every finding in exactly one group or it is discarded.
+A PR whose judgment fails stays without `groups`, is counted under `pending`
+and is tried again next run. A group's severity is the highest among its
+verdict rows. Bucket sums cover merged PRs only; the group counts cover
+judged PRs only.
 
 A merged or closed PR is final: it is read from the file and never queried
 again. An open PR, or a stored record of another shape, is queried every run.
@@ -45,6 +58,7 @@ import fnmatch
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -60,6 +74,35 @@ BOT_SUFFIX = "[bot]"
 RECORD_KEYS = ("state", "size", "human", "verdicts")
 FINAL_STATES = ("merged", "closed")
 SEVERITIES = {"Blocker": "blocker", "Nice to have": "nice", "Nit": "nit"}
+SEVERITY_ORDER = ("nit", "nice", "blocker")
+JUDGE_CMD = 'claude -p --no-session-persistence --tools "" --model sonnet'
+JUDGE_TIMEOUT_SECONDS = 180
+JUDGE_PROMPT = """You are de-duplicating code-review findings on one merged pull request.
+
+Each finding below has a key:
+  H<n>  a comment a human reviewer left, with file:line when it sits on a line
+  M<n>  a row from an automated review ("Mithrandir"), with its severity and
+        which review it came from - one PR may carry several automated
+        reviews written at different times
+
+Group the findings that describe the same underlying problem in the code:
+the same defect at the same place, even when worded differently or written
+in another language. A finding that matches nothing is a group of its own.
+
+Rules:
+- The same file is not enough; the problem itself must be the same.
+- When one human comment names two separate problems that are also two
+  separate automated rows, put the comment with the first and leave the
+  other row in its own group. Never join two automated rows through a
+  human comment.
+- A question, a request or praise is still a finding; it stands alone
+  unless it plainly asks about one of the other findings.
+
+Reply with JSON and nothing else:
+{"groups": [["H1", "M2"], ["H2"], ["M1", "M4"]]}
+Every key must appear in exactly one group.
+
+Findings:"""
 VERDICT_RE = re.compile(r"^> [▰▱]{3} \*\*(Merge|Hold|Refuse)\*\* ")
 GITLAB_BOT_RE = re.compile(r"^(project|group)_\d+_bot")
 GITHUB_URL_RE = re.compile(r"^https?://([^/]+)/([^/]+)/([^/]+)/pull/(\d+)")
@@ -86,6 +129,10 @@ GITHUB_QUERY = """query($owner: String!, $repo: String!, $number: Int!) {
 
 
 class FetchError(Exception):
+    pass
+
+
+class JudgeError(Exception):
     pass
 
 
@@ -162,6 +209,106 @@ def is_generated(path):
     return any(fnmatch.fnmatch(name, pattern) for pattern in GENERATED)
 
 
+# --- de-duplication --------------------------------------------------------
+
+def judge_records(records):
+    """Give every merged record its groups; return how many still wait on the judge."""
+    pending = 0
+    for url, record in records.items():
+        if record["state"] != "merged" or "groups" in record:
+            continue
+        if not needs_judgment(record):
+            record["groups"] = every_item_alone(record)
+            continue
+        try:
+            labels = item_labels(record)
+            record["groups"] = parse_groups(ask_judge(judge_prompt(record, labels)), labels)
+        except JudgeError as err:
+            print(f"pr-review: {url}: {err}", file=sys.stderr)
+            pending += 1
+    return pending
+
+
+def needs_judgment(record):
+    """Findings can overlap only beside verdict rows: human comments, or a second verdict."""
+    with_rows = [v for v in record["verdicts"] if v["rows"]]
+    return bool(with_rows) and (bool(record["human"]) or len(with_rows) > 1)
+
+
+def every_item_alone(record):
+    return [_refs([item]) for item in item_labels(record).values()]
+
+
+def item_labels(record):
+    """H1.. for human findings and M1.. for verdict rows, in stored order: label -> reference."""
+    labels = {f"H{i + 1}": ("human", i) for i in range(len(record["human"]))}
+    rows = [(v, r) for v, verdict in enumerate(record["verdicts"]) for r in range(len(verdict["rows"]))]
+    labels.update({f"M{k + 1}": ("rows", [v, r]) for k, (v, r) in enumerate(rows)})
+    return labels
+
+
+def judge_prompt(record, labels):
+    lines = [f"{label} {_finding_text(record, kind, ref)}" for label, (kind, ref) in labels.items()]
+    return JUDGE_PROMPT + "\n" + "\n".join(lines) + "\n"
+
+
+def _finding_text(record, kind, ref):
+    if kind == "human":
+        item = record["human"][ref]
+        place = f"{item['path']}:{item['line']}" if item["line"] else item["path"]
+        where = f"[{place}] " if place else ""
+        return where + " ".join(item["body"].split())
+    v, r = ref
+    found = record["verdicts"][v]["rows"][r]
+    return f"[review {v + 1} · {found['severity']}] {found['text']}"
+
+
+def ask_judge(prompt):
+    # Windows paths keep their backslashes only outside POSIX quoting rules.
+    argv = shlex.split(os.environ.get("PR_REVIEW_JUDGE_CMD") or JUDGE_CMD, posix=os.name != "nt")
+    try:
+        done = subprocess.run(argv, input=prompt, capture_output=True, encoding="utf-8",
+                              errors="replace", timeout=JUDGE_TIMEOUT_SECONDS)
+    except (OSError, ValueError, subprocess.SubprocessError) as err:
+        raise JudgeError(f"judge unreachable: {err}") from err
+    if done.returncode != 0:
+        raise JudgeError(f"judge exited {done.returncode}: {done.stderr.strip()[:200]}")
+    return done.stdout
+
+
+def parse_groups(reply, labels):
+    """The judge's groups as references; any reply that misplaces a finding is refused."""
+    groups = _groups_field(reply)
+    placed = [label for group in groups for label in group]
+    if sorted(placed) != sorted(labels):
+        raise JudgeError("judge reply does not place every finding exactly once")
+    return [_refs([labels[label] for label in group]) for group in groups]
+
+
+def _groups_field(reply):
+    start, end = reply.find("{"), reply.rfind("}")
+    if start == -1 or end < start:
+        raise JudgeError("judge reply holds no JSON object")
+    try:
+        groups = json.loads(reply[start:end + 1])["groups"]
+    except (ValueError, KeyError, TypeError, RecursionError) as err:
+        raise JudgeError(f"unreadable judge reply: {err}") from err
+    if not isinstance(groups, list) or not all(_is_label_list(g) for g in groups):
+        raise JudgeError("judge reply groups are not non-empty lists of keys")
+    return groups
+
+
+def _is_label_list(group):
+    return isinstance(group, list) and bool(group) and all(isinstance(label, str) for label in group)
+
+
+def _refs(references):
+    group = {"human": [], "rows": []}
+    for kind, ref in references:
+        group[kind].append(ref)
+    return group
+
+
 # --- summary ---------------------------------------------------------------
 
 def bucket(size):
@@ -177,25 +324,41 @@ def summarize(prs, failed):
             _add(buckets[bucket(record["size"])], record)
             _add(buckets[ALL_BUCKET], record)
     states = [r["state"] for r in prs.values()]
+    pending = sum(1 for r in prs.values() if r["state"] == "merged" and "groups" not in r)
     return {"buckets": buckets, "open": states.count("open"),
-            "closed": states.count("closed"), "failed": failed}
+            "closed": states.count("closed"), "failed": failed, "pending": pending}
 
 
 def _empty_bucket():
-    return {"prs": 0, "human": 0, "reviewed": 0, "mithrandir": 0,
+    return {"prs": 0, "reviewed": 0, "judged": 0, "unique": 0,
+            "human_only": 0, "mithrandir_only": 0, "both": 0,
             "severity": {"blocker": 0, "nice": 0, "nit": 0}}
 
 
 def _add(totals, record):
     totals["prs"] += 1
-    totals["human"] += len(record["human"])
-    if not record["verdicts"]:
+    totals["reviewed"] += 1 if record["verdicts"] else 0
+    if "groups" not in record:
         return
-    rows = record["verdicts"][0]["rows"]
-    totals["reviewed"] += 1
-    totals["mithrandir"] += len(rows)
-    for row in rows:
-        totals["severity"][row["severity"]] += 1
+    totals["judged"] += 1
+    for group in record["groups"]:
+        _add_group(totals, record, group)
+
+
+def _add_group(totals, record, group):
+    totals["unique"] += 1
+    if group["human"] and group["rows"]:
+        totals["both"] += 1
+    else:
+        totals["human_only" if group["human"] else "mithrandir_only"] += 1
+    severity = _highest_severity(record, group["rows"])
+    if severity:
+        totals["severity"][severity] += 1
+
+
+def _highest_severity(record, rows):
+    found = [record["verdicts"][v]["rows"][r]["severity"] for v, r in rows]
+    return max(found, key=SEVERITY_ORDER.index, default=None)
 
 
 # --- forges ----------------------------------------------------------------
@@ -393,6 +556,7 @@ def main():
     urls = read_registry(folder / "pr-registry.jsonl")
     records = {url: rec for url, rec in load_records(output).items() if url in urls}
     failed = refresh(urls, records)
+    judge_records(records)
     try:
         folder.mkdir(parents=True, exist_ok=True)
         summary = write_output(output, records, failed)
@@ -400,7 +564,8 @@ def main():
         print(f"pr-review: could not write {output}: {err}", file=sys.stderr)
         return 1
     print(f"pr-review: {len(records)} PRs (merged {summary['buckets']['all']['prs']}, "
-          f"open {summary['open']}, closed {summary['closed']}), {failed} failed")
+          f"open {summary['open']}, closed {summary['closed']}), {failed} failed, "
+          f"{summary['pending']} awaiting judgment")
     return 0
 
 
