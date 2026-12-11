@@ -176,7 +176,9 @@ loop from sizing to "done". Recorded, they look like this:
 `/nardol` and its script are untested on Windows; check them there with
 `python3 hooks/test_sweep_watches.py`. So is the `/este` pulse's reminder
 count, which hands each `*-reminder.sh` hook to `bash`; check it there with
-`bash hooks/pulse-scan.test.sh`.
+`bash hooks/pulse-scan.test.sh`. The PR review collector behind its PR panel
+reads `gh` / `glab` output as UTF-8 for Windows' sake, and that path is unrun
+there too; check it with `python hooks/test_pr_review_collect.py`.
 
 ## Machine-local state
 

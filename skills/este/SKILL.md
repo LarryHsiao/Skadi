@@ -16,7 +16,18 @@ window.
 
 ## Run
 
+First refresh the PR review counts, then scan:
+
+    python3 ~/.claude/hooks/pr-review-collect.py
     python3 ~/.claude/hooks/pulse-scan.py
+
+The collector reads the PRs Skadi opened (`~/.skadi/pulse/pr-registry.jsonl`,
+written by the forge hooks) through `gh` / `glab`, and asks a model to group the
+findings of each newly merged PR — one `claude -p --model sonnet` call per PR
+that needs it, never again once grouped. It writes `~/.skadi/pulse/pr-review.json`,
+which the scan draws as the page's *Skadi PR reviews* panel. If the collector
+fails, run the scan anyway and name the failure: the panel then shows the last
+file it wrote, or its empty state.
 
 This walks Claude `projects/**/*.jsonl` and Codex `sessions/**/*.jsonl` beneath
 the default, personal, and work config roots (read-only), appends a line to

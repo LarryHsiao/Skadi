@@ -2653,7 +2653,7 @@ def render_dashboard(items, models, efforts, pulse_dir, henneth_dir, now_iso, we
     data = json.dumps({"items": items, "series": series, "ts": now_iso,
                        "models": models, "efforts": efforts,
                        "sizes": list(SIZE_ORDER), "ungauged": UNGAUGED,
-                       "weight": weight})
+                       "weight": weight, "prReview": _pr_review(pulse_dir)})
     html = _PAGE.replace("/*DATA*/", data)
     try:
         os.makedirs(henneth_dir, exist_ok=True)
@@ -2663,6 +2663,43 @@ def render_dashboard(items, models, efforts, pulse_dir, henneth_dir, now_iso, we
         print("pulse-scan: cannot render dashboard: %s" % err, file=sys.stderr)
         return None
     return "adherence-pulse.html"
+
+
+_PR_BUCKETS = ("small", "medium", "large", "all")
+_PR_BUCKET_KEYS = ("prs", "reviewed", "judged", "unique", "human_only", "mithrandir_only", "both")
+_PR_SUMMARY_KEYS = ("open", "closed", "failed", "pending")
+_PR_SEVERITIES = ("blocker", "nice", "nit")
+_PR_THRESHOLDS = ("small_below", "medium_max")
+
+
+def _pr_review(pulse_dir):
+    """pr-review.json's summary and size thresholds for the page's PR panel, or
+    None when the collector has not run or its file cannot be read. The per-PR
+    records stay behind: the panel shows totals only. A file of any other shape
+    is refused here, because the panel's script would throw on it before the
+    rest of the page renders."""
+    try:
+        with open(os.path.join(pulse_dir, "pr-review.json"), encoding="utf-8") as fh:
+            doc = json.load(fh)
+        review = {"summary": doc["summary"], "thresholds": doc["thresholds"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return review if _pr_review_whole(review) else None
+
+
+def _pr_review_whole(review):
+    """True when every count the panel reads is present and numeric."""
+    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    try:
+        summary, buckets = review["summary"], review["summary"]["buckets"]
+        counts = [summary[k] for k in _PR_SUMMARY_KEYS]
+        counts += [review["thresholds"][k] for k in _PR_THRESHOLDS]
+        for name in _PR_BUCKETS:
+            counts += [buckets[name][k] for k in _PR_BUCKET_KEYS]
+            counts += [buckets[name]["severity"][k] for k in _PR_SEVERITIES]
+    except (KeyError, TypeError):
+        return False
+    return all(number(v) for v in counts)
 
 
 _PAGE = """<meta charset="utf-8">
@@ -2715,6 +2752,19 @@ _PAGE = """<meta charset="utf-8">
   .gempty{font-size:.78rem;color:#87795e;font-style:italic;padding:.55rem .1rem;}
   .headerrow{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:.5rem;}
   .langswitch{display:flex;gap:.35rem;}
+  .prreview{margin-top:2rem;}
+  .prreview h2{font-size:1.05rem;margin:.2rem 0 .1rem;}
+  .prcounts{font-size:.8rem;display:flex;gap:.9rem;flex-wrap:wrap;margin:.5rem 0 .2rem;}
+  .prcounts b,.prfacts b,.prtable td{font-variant-numeric:tabular-nums;}
+  .prwarn,.prfew{color:#a33;} .prfew{font-size:.75rem;}
+  /* exact values never truncate: a narrow window scrolls the table instead */
+  .prwrap{overflow-x:auto;}
+  .prtable th,.prtable td{text-align:right;white-space:nowrap;}
+  .prtable th:first-child,.prtable td:first-child{text-align:left;}
+  .prtotal td{font-weight:700;border-top:2px solid #cbb89a;}
+  .prfacts{font-size:.8rem;margin:.6rem 0 .2rem;line-height:1.6;}
+  .prfoot{font-size:.7rem;color:#87795e;margin-top:.3rem;}
+  .prempty{font-size:.85rem;color:#87795e;font-style:italic;padding:.9rem .1rem;}
 </style>
 <div class="headerrow">
   <h1 id="pageTitle">Adherence Pulse</h1>
@@ -2740,6 +2790,11 @@ _PAGE = """<meta charset="utf-8">
   <thead><tr><th id="colItem">Item</th><th id="colRate">Rate</th><th id="colN">n</th></tr></thead>
   <tbody id="rows"></tbody>
 </table>
+<section class="prreview">
+  <h2 id="prTitle"></h2>
+  <p class="tabnote" id="prScope"></p>
+  <div id="prBody"></div>
+</section>
 <script>
 const DATA = /*DATA*/;
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
@@ -2790,6 +2845,22 @@ const STRINGS = {
     weightLine: (chars, change, since, reminders) => `Always-loaded rules: ${chars} chars${change ? ` (${change} since ${since}, the first run that recorded it)` : ""} · reminders: ${reminders ? `${reminders} chars per prompt` : "not measured"}`,
     day: (n) => `${n} day${n === 1 ? "" : "s"}`,
     gateAria: "Plan acceptance rate by session date, one line per model",
+    prTitle: "Skadi PR reviews",
+    prScope: "PRs Skadi opened and merged, and how many issues review found in them. Not affected by the Direct/Sweep tabs or the model, effort and window filters above.",
+    prMerged: "Merged", prOpen: "Open", prClosed: "Closed", prPending: "Awaiting judgment", prFailed: "Fetch failed",
+    prCols: ["Size (changed lines)", "PRs", "Unique issues / PR", "Human only", "Mithrandir only", "Both found"],
+    prSmall: "Small", prMedium: "Medium", prLarge: "Large", prAll: "All",
+    prFew: "⚠ few PRs",
+    prCoverage: "Mithrandir coverage", prCoverageWhat: " (of the issues humans found, the share Mithrandir had already found)",
+    prReviewed: (n) => `Mithrandir reviewed ${fmtN(n)} PR${n === 1 ? "" : "s"}`,
+    prSeverity: "Severity (issues Mithrandir took part in): ",
+    prSev: { blocker: "Blocker", nice: "Nice to have", nit: "Nit" },
+    prHumanNote: "“Human” counts comments, not defects",
+    prFewNote: (n) => `⚠ fewer than ${n} judged PRs`,
+    prPendingNote: "Awaiting judgment: merged, not yet grouped by the model, left out of the averages",
+    prFailedNote: "Fetch failed: retried on the next /este run",
+    prSizeNote: "size leaves out lock files and generated code",
+    prEmpty: "No merged PRs yet. PRs opened by /celebrimbor, /working or /aule appear here once merged.",
   },
   zh: {
     title: "遵循度脈動",
@@ -2831,6 +2902,22 @@ const STRINGS = {
     weightLine: (chars, change, since, reminders) => `常駐規則：${chars} 字元${change ? `（自 ${since} 首次記錄以來 ${change}）` : " "}· 提醒：${reminders ? `每個 prompt ${reminders} 字元` : "未量測"}`,
     day: (n) => `${n} 天`,
     gateAria: "依 session 日期呈現的計畫接受率，每個模型一條線",
+    prTitle: "Skadi PR 審查",
+    prScope: "Skadi 開出、已合併的 PR，審查時被找出幾個問題。不受上方直接／掃描分頁，以及模型、推理強度、時間窗口篩選影響。",
+    prMerged: "已合併", prOpen: "進行中", prClosed: "關閉", prPending: "待判斷", prFailed: "查詢失敗",
+    prCols: ["大小（變更行數）", "PR 數", "不重複 issue / PR", "只有真人", "只有 Mithrandir", "兩者都找到"],
+    prSmall: "小", prMedium: "中", prLarge: "大", prAll: "全部",
+    prFew: "⚠ 樣本少",
+    prCoverage: "Mithrandir 涵蓋率", prCoverageWhat: "（真人找到的問題中，Mithrandir 事先也找到的比例）",
+    prReviewed: (n) => `Mithrandir 審過 ${fmtN(n)} 個 PR`,
+    prSeverity: "嚴重度（有 Mithrandir 參與的 issue）：",
+    prSev: { blocker: "Blocker", nice: "Nice to have", nit: "Nit" },
+    prHumanNote: "「真人」算的是留言數，不等於缺陷數",
+    prFewNote: (n) => `⚠ 已判斷的 PR 少於 ${n} 個`,
+    prPendingNote: "待判斷：已合併但模型還沒分組，暫不計入平均",
+    prFailedNote: "查詢失敗：下次執行 /este 會重試",
+    prSizeNote: "大小已扣除 lock 檔與產生的程式碼",
+    prEmpty: "尚無已合併的 PR。/celebrimbor、/working、/aule 開出的 PR 合併後，會出現在這裡。",
   },
 };
 let currentLang = (navigator.language || "en").toLowerCase().startsWith("zh") ? "zh" : "en";
@@ -3353,6 +3440,72 @@ document.getElementById("rows").addEventListener("click", (e) => {
   btn.classList.toggle("active", open);
 });
 
+// The PR panel answers to the language alone: the filters above slice session
+// transcripts, and these counts come from the forge, not from a transcript.
+const PR_BUCKETS = ["small", "medium", "large", "all"];
+const PR_SEVERITIES = ["blocker", "nice", "nit"];
+const PR_FEW_BELOW = 5;
+
+function prReviewHtml(review) {
+  const sum = review && review.summary;
+  const counts = prCountsHtml(sum);
+  if (!sum || !sum.buckets.all.prs) return counts + `<div class="prempty">${esc(S().prEmpty)}</div>`;
+  const head = S().prCols.map(c => `<th>${esc(c)}</th>`).join("");
+  const rows = PR_BUCKETS.map(b => prRowHtml(b, sum.buckets[b], review.thresholds)).join("");
+  return `${counts}<div class="prwrap"><table class="prtable"><thead><tr>${head}</tr></thead>` +
+    `<tbody>${rows}</tbody></table></div>${prFactsHtml(sum.buckets.all)}${prFootHtml(sum)}`;
+}
+
+function prCountsHtml(sum) {
+  if (!sum) return "";
+  const merged = sum.buckets.all.prs;
+  if (!merged && !sum.open && !sum.closed && !sum.failed) return "";
+  const part = (label, n, warn) => `<span${warn ? ' class="prwarn"' : ""}>${esc(label)} <b>${fmtN(n)}</b></span>`;
+  return `<div class="prcounts">${[
+    part(S().prMerged, merged), part(S().prOpen, sum.open),
+    sum.closed ? part(S().prClosed, sum.closed) : "",
+    sum.pending ? part(S().prPending, sum.pending, true) : "",
+    sum.failed ? part(S().prFailed, sum.failed, true) : ""].join("")}</div>`;
+}
+
+function prRowHtml(name, b, th) {
+  const per = (n) => b.judged ? (n / b.judged).toFixed(1) : "—";
+  const few = b.judged < PR_FEW_BELOW ? ` <span class="prfew">${esc(S().prFew)}</span>` : "";
+  const cells = [b.unique, b.human_only, b.mithrandir_only, b.both].map(n => `<td>${per(n)}</td>`).join("");
+  return `<tr${name === "all" ? ' class="prtotal"' : ""}><td>${esc(prBucketLabel(name, th))}${few}</td>` +
+    `<td>${fmtN(b.prs)}</td>${cells}</tr>`;
+}
+
+function prBucketLabel(name, th) {
+  const small = th.small_below, medium = th.medium_max;
+  return { small: `${S().prSmall} <${small}`, medium: `${S().prMedium} ${small}–${medium}`,
+           large: `${S().prLarge} >${medium}`, all: S().prAll }[name];
+}
+
+function prFactsHtml(all) {
+  // Coverage: of the issues a human raised, the share Mithrandir had also named.
+  const raised = all.human_only + all.both;
+  const coverage = raised ? Math.round(100 * all.both / raised) + "%" : "—";
+  const total = PR_SEVERITIES.reduce((t, k) => t + all.severity[k], 0);
+  const share = (k) => total ? Math.round(100 * all.severity[k] / total) + "%" : "—";
+  const severity = PR_SEVERITIES.map(k => `${esc(S().prSev[k])} <b>${share(k)}</b>`).join(" · ");
+  return `<div class="prfacts">${esc(S().prCoverage)} <b>${coverage}</b>${esc(S().prCoverageWhat)} · ` +
+    `${esc(S().prReviewed(all.reviewed))}<br>${esc(S().prSeverity)}${severity}</div>`;
+}
+
+function prFootHtml(sum) {
+  const few = PR_BUCKETS.some(b => sum.buckets[b].judged < PR_FEW_BELOW);
+  const notes = [S().prHumanNote, few ? S().prFewNote(PR_FEW_BELOW) : "",
+    sum.pending ? S().prPendingNote : "", sum.failed ? S().prFailedNote : "", S().prSizeNote];
+  return `<div class="prfoot">${notes.filter(Boolean).map(esc).join(" · ")}</div>`;
+}
+
+function renderPrReview() {
+  document.getElementById("prTitle").textContent = S().prTitle;
+  document.getElementById("prScope").textContent = S().prScope;
+  document.getElementById("prBody").innerHTML = prReviewHtml(DATA.prReview);
+}
+
 function applyChrome() {
   document.title = S().title;
   document.getElementById("pageTitle").textContent = S().title;
@@ -3369,6 +3522,7 @@ function applyChrome() {
   document.getElementById("lblEffort").textContent = S().cutEffort;
   document.getElementById("lblWindow").textContent = S().cutWindow;
   document.getElementById("cutlegend").textContent = S().cutLegend;
+  renderPrReview();
 }
 document.getElementById("langSwitch").addEventListener("click", (e) => {
   const btn = e.target.closest(".chip");

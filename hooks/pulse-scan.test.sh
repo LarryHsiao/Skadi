@@ -4126,6 +4126,104 @@ else
   echo "  skip · weightLine — node absent, JS not exercised"
 fi
 
+# ── 95 · the page is handed pr-review.json's summary and thresholds, never its
+#         per-PR records; a missing or malformed file hands null and the page
+#         still renders ──
+expected_prdata="yes/no/null/null/null/null/yes"
+actual_prdata=$(python3 - "$SCAN" "$(tmpdir)" "$(tmpdir)" <<'PY'
+import importlib.util as u, json, os, sys
+spec = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(spec); spec.loader.exec_module(m)
+pulse, hen = sys.argv[2], sys.argv[3]
+sev = {"blocker": 0, "nice": 1, "nit": 0}
+one = {"prs": 2, "reviewed": 2, "judged": 2, "unique": 1, "human_only": 0, "mithrandir_only": 1, "both": 0, "severity": sev}
+summary = {"buckets": {k: dict(one) for k in ("small", "medium", "large", "all")},
+           "open": 1, "closed": 0, "failed": 0, "pending": 0}
+doc = {"generated_at": "2026-12-11T00:00:00Z", "thresholds": {"small_below": 200, "medium_max": 400},
+       "prs": {"https://x/pull/1": {"state": "merged"}}, "summary": summary}
+path = os.path.join(pulse, "pr-review.json")
+json.dump(doc, open(path, "w", encoding="utf-8"))
+handed = m._pr_review(pulse)
+carries = "yes" if handed == {"summary": summary, "thresholds": doc["thresholds"]} else "no"
+leaks = "yes" if "prs" in (handed or {}) else "no"
+no_bucket = dict(doc, summary=dict(summary, buckets={"all": one}))
+json.dump(no_bucket, open(path, "w", encoding="utf-8"))
+lost_bucket = json.dumps(m._pr_review(pulse))
+json.dump(dict(doc, thresholds={"small_below": 200}), open(path, "w", encoding="utf-8"))
+lost_threshold = json.dumps(m._pr_review(pulse))
+open(path, "w", encoding="utf-8").write("{torn")
+torn = json.dumps(m._pr_review(pulse))
+os.remove(path)
+missing = json.dumps(m._pr_review(pulse))
+door = m.render_dashboard([], [], [], pulse, hen, "2026-12-11T00:00:00Z", None)
+print("%s/%s/%s/%s/%s/%s/%s" % (carries, leaks, lost_bucket, lost_threshold, torn, missing, "yes" if door else "no"))
+PY
+)
+check "the PR panel is handed the summary alone; a file of the wrong shape, torn or missing hands null" "$expected_prdata" "$actual_prdata"
+
+# ── 96 · prReviewHtml draws the wireframe's three states — populated, empty,
+#         and large numbers with every flag — in both locales ──
+if command -v node >/dev/null 2>&1; then
+  prjs="$ROOT/prreview.js"
+  python3 - "$SCAN" "$prjs" <<'PY'
+import importlib.util as u, sys, re
+spec = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(spec); spec.loader.exec_module(m)
+page = m._PAGE
+strings = re.search(r"const STRINGS = \{.*?\n\};", page, re.S).group(0)
+esc = re.search(r"const esc = .*?;\n", page).group(0)
+fmt = re.search(r"const fmtN = .*?;", page).group(0)
+helpers = re.findall(r"function pr[A-Z]\w*\(.*?\n\}", page, re.S)
+consts = re.findall(r"const PR_\w+ = .*?;\n", page)
+setup = """
+let currentLang = "en";
+const S = () => STRINGS[currentLang];
+const text = (html) => html.replace(/<[^>]+>/g, " ").replace(/\\s+/g, " ").trim()
+  .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+const bucket = (prs, judged, unique, h, mo, b, sev) => ({ prs, reviewed: prs, judged, unique,
+  human_only: h, mithrandir_only: mo, both: b, severity: sev });
+const TH = { small_below: 200, medium_max: 400 };
+"""
+harness = """
+const populated = { thresholds: TH, summary: { open: 3, closed: 1, failed: 0, pending: 0, buckets: {
+  small: bucket(15, 15, 21, 4, 14, 3, { blocker: 1, nice: 9, nit: 7 }),
+  medium: bucket(6, 6, 23, 5, 13, 5, { blocker: 2, nice: 10, nit: 6 }),
+  large: bucket(3, 3, 21, 6, 11, 4, { blocker: 2, nice: 8, nit: 5 }),
+  all: bucket(24, 24, 65, 15, 38, 12, { blocker: 5, nice: 27, nit: 18 }) } } };
+console.log(text(prReviewHtml(populated)));
+const empty = { thresholds: TH, summary: { open: 2, closed: 0, failed: 0, pending: 0, buckets: {
+  small: bucket(0, 0, 0, 0, 0, 0, { blocker: 0, nice: 0, nit: 0 }),
+  medium: bucket(0, 0, 0, 0, 0, 0, { blocker: 0, nice: 0, nit: 0 }),
+  large: bucket(0, 0, 0, 0, 0, 0, { blocker: 0, nice: 0, nit: 0 }),
+  all: bucket(0, 0, 0, 0, 0, 0, { blocker: 0, nice: 0, nit: 0 }) } } };
+console.log(text(prReviewHtml(empty)));
+console.log(text(prReviewHtml(null)));
+const crowd = { thresholds: TH, summary: { open: 37, closed: 112, failed: 4, pending: 19, buckets: {
+  small: bucket(1021, 1010, 1212, 202, 808, 202, { blocker: 80, nice: 610, nit: 320 }),
+  medium: bucket(214, 210, 966, 231, 525, 210, { blocker: 60, nice: 450, nit: 225 }),
+  large: bucket(49, 45, 572, 176, 275, 121, { blocker: 30, nice: 240, nit: 126 }),
+  all: bucket(1284, 1265, 2750, 609, 1608, 533, { blocker: 170, nice: 1300, nit: 671 }) } } };
+console.log(text(prReviewHtml(crowd)));
+const noHuman = JSON.parse(JSON.stringify(populated));
+noHuman.summary.buckets.all = bucket(24, 24, 38, 0, 38, 0, { blocker: 0, nice: 0, nit: 0 });
+console.log(text(prReviewHtml(noHuman)).match(/Mithrandir coverage \\S+/)[0]);
+currentLang = "zh";
+console.log(text(prReviewHtml(empty)));
+console.log(text(prReviewHtml(populated)).split(" Mithrandir 涵蓋率")[0]);
+"""
+open(sys.argv[2], "w", encoding="utf-8").write("\n".join([strings, esc, fmt, setup] + consts + helpers + [harness]))
+PY
+  expected_pr='Merged 24 Open 3 Closed 1 Size (changed lines) PRs Unique issues / PR Human only Mithrandir only Both found Small <200 15 1.4 0.3 0.9 0.2 Medium 200–400 6 3.8 0.8 2.2 0.8 Large >400 ⚠ few PRs 3 7.0 2.0 3.7 1.3 All 24 2.7 0.6 1.6 0.5 Mithrandir coverage 44% (of the issues humans found, the share Mithrandir had already found) · Mithrandir reviewed 24 PRs Severity (issues Mithrandir took part in): Blocker 10% · Nice to have 54% · Nit 36% “Human” counts comments, not defects · ⚠ fewer than 5 judged PRs · size leaves out lock files and generated code
+Merged 0 Open 2 No merged PRs yet. PRs opened by /celebrimbor, /working or /aule appear here once merged.
+No merged PRs yet. PRs opened by /celebrimbor, /working or /aule appear here once merged.
+Merged 1,284 Open 37 Closed 112 Awaiting judgment 19 Fetch failed 4 Size (changed lines) PRs Unique issues / PR Human only Mithrandir only Both found Small <200 1,021 1.2 0.2 0.8 0.2 Medium 200–400 214 4.6 1.1 2.5 1.0 Large >400 49 12.7 3.9 6.1 2.7 All 1,284 2.2 0.5 1.3 0.4 Mithrandir coverage 47% (of the issues humans found, the share Mithrandir had already found) · Mithrandir reviewed 1,284 PRs Severity (issues Mithrandir took part in): Blocker 8% · Nice to have 61% · Nit 31% “Human” counts comments, not defects · Awaiting judgment: merged, not yet grouped by the model, left out of the averages · Fetch failed: retried on the next /este run · size leaves out lock files and generated code
+Mithrandir coverage —
+已合併 0 進行中 2 尚無已合併的 PR。/celebrimbor、/working、/aule 開出的 PR 合併後，會出現在這裡。
+已合併 24 進行中 3 關閉 1 大小（變更行數） PR 數 不重複 issue / PR 只有真人 只有 Mithrandir 兩者都找到 小 <200 15 1.4 0.3 0.9 0.2 中 200–400 6 3.8 0.8 2.2 0.8 大 >400 ⚠ 樣本少 3 7.0 2.0 3.7 1.3 全部 24 2.7 0.6 1.6 0.5'
+  actual_pr=$(node "$prjs" 2>&1)
+  check "prReviewHtml draws populated, empty and crowded states in both locales" "$expected_pr" "$actual_pr"
+else
+  echo "  skip · prReviewHtml — node absent, JS not exercised"
+fi
+
 echo ""
 echo "── $pass passed, $fail failed ──"
 [[ "$fail" -eq 0 ]]
