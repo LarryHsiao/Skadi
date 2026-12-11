@@ -11,6 +11,9 @@
 # Two other lines exit 0 and change nothing: `skipped: forge=github reason=no-commits`
 # (branch not ahead of base — nothing pushed) and `exists: forge=github url=<pr-url>`
 # (an open PR for the branch already stands).
+# On `opened` only, also appends {url,forge,opened_at} to
+# ${PULSE_DIR:-~/.skadi/pulse}/pr-registry.jsonl — best effort: a write failure
+# never changes the output or the exit code.
 # On failure prints {"error":"...","response":"..."} and exits non-zero.
 #
 # Auth note: requires `gh auth login` to have been completed for the host.
@@ -133,5 +136,12 @@ if [[ -z "$url" ]]; then
   exit 1
 fi
 number="${url##*/}"
+
+# Register the PR for the /este review panel, which reads this registry.
+# Best effort: a registry that cannot be written never fails the PR just opened.
+registry_dir="${PULSE_DIR:-$HOME/.skadi/pulse}"
+{ mkdir -p "$registry_dir" &&
+  jq -cn --arg u "$url" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    '{url: $u, forge: "github", opened_at: $t}' >> "$registry_dir/pr-registry.jsonl"; } 2>/dev/null || true
 
 printf 'opened: forge=github url=%s number=%s\n' "$url" "$number"
