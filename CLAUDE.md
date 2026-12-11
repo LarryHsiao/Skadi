@@ -250,6 +250,10 @@ When two patterns in the codebase contradict, do not weave a third shape no one 
 
 *"Done"* is wrong if anything was skipped silently. *"Tests pass"* is wrong if any were skipped, marked pending, or stubbed out. The honest report names what was completed, what was deferred, and what remains uncertain — even when the uncertainty makes the report less tidy. Default to surfacing doubt, not hiding it: the user can act on a flagged uncertainty, not on a silent gap.
 
+## Tracker Writes Read Back
+
+A tracker write — a ticket or comment created or updated through an API — is not done on a 2xx. Read it back and compare what was stored against what was sent: description, parent, assignee, and link direction. A `201` once came back with the project's default template stored in place of the body (2026-12-09); a re-`PUT` of the description fixed it, and only the read-back showed it. Re-write when a template or default replaced the body. The evidence in the Done Block is the read-back, not the status code.
+
 ## Forge & Tracker Authorship
 
 Assign PRs/MRs and tracker tickets to the user (the author) at creation time — `--assignee @me` for `gh` / `glab`; per-tracker field details in `docs/workflow/tracker-authorship.md` (read when opening one). Exceptions: the user names another assignee, says to leave it bare, or the ticket targets an unassigned-by-default triage queue (name that case at the call site).
