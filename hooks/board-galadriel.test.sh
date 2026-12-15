@@ -16,6 +16,21 @@ check() {
   else echo "  FAIL · $1 — expected [$2] got [$3]"; fail=$((fail + 1)); fi
 }
 
+# Runs a command and kills it after $1 whole seconds: the job GNU timeout does,
+# which stock macOS lacks. Returns the command's own status, or 143 once killed.
+run_within() {
+  local limit=$1
+  shift
+  "$@" &
+  local pid=$!
+  for _ in $(seq 1 $((limit * 10))); do
+    kill -0 "$pid" 2>/dev/null || { wait "$pid"; return; }
+    sleep 0.1
+  done
+  kill "$pid" 2>/dev/null
+  wait "$pid"
+}
+
 # ── 1 · a live server → its url is written ──
 d=$(tmpdir)
 srv=$(tmpdir)
@@ -68,8 +83,8 @@ python3 -c 'import socket,sys,time;s=socket.socket();s.bind(("127.0.0.1",int(sys
 silentpid=$!
 # Wait until the listener accepts, or the probe below would meet a closed
 # port and pass without ever testing the silent case.
-for _ in $(seq 1 30); do timeout 1 bash -c "exec 3<>/dev/tcp/127.0.0.1/$silent" 2>/dev/null && break; sleep 0.1; done
-BOARD_DIR="$d" BOARD_GALADRIEL_PORT="$silent" timeout 15 bash "$GALADRIEL" >/dev/null 2>&1
+for _ in $(seq 1 30); do run_within 1 bash -c "exec 3<>/dev/tcp/127.0.0.1/$silent" 2>/dev/null && break; sleep 0.1; done
+BOARD_DIR="$d" BOARD_GALADRIEL_PORT="$silent" run_within 15 bash "$GALADRIEL" >/dev/null 2>&1
 kill "$silentpid" 2>/dev/null
 expected_silent="null"
 actual_silent=$(jq -r '.url' "$d/galadriel.json" 2>/dev/null)
