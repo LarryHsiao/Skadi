@@ -366,6 +366,10 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/legolas-nudge.py"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/tone-external-inject.py"
           }
         ]
       }
