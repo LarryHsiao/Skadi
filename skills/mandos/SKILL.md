@@ -1,6 +1,6 @@
 ---
 name: mandos
-description: Use when the user runs /mandos, /mandos TICKET-ID, /mandos <pr-or-mr-url>, /mandos post TICKET-ID, or /mandos comment <url>. With no argument, weighs the current branch against its ticket's goal, deriving the ticket from the branch name or recent commits; with a ticket ID, fetches the goal and resolves the branch from the ticket's [GWAITH] forge comment or naming conventions; with a URL, weighs an open PR/MR against its ticket. Reads by default — plain forms render to chat. Two opt-in write verbs: `post` threads a [DOOM] verdict onto the ticket (confirm-once); `comment` posts it on the PR/MR (confirm-once). The verdict pronounces faithfulness — Covered / Missing / Scope-crept — against the ticket's [COUNSEL]/[PLAN] comment, the ticket's own description, and the parent ticket's acceptance criteria, as returned by the council fetch hooks. Where Mithrandir weighs whether the code is good, Mandos weighs whether it is the right code. The `--deep` flag runs a per-criterion fan-out. The `--plain` and `--lore` flags override the tone default and are mutually exclusive. Advisory — never auto-gates a merge.
+description: Use when the user runs /mandos, /mandos TICKET-ID, /mandos <pr-or-mr-url>, /mandos post TICKET-ID, or /mandos comment <url>. With no argument, weighs the current branch against its ticket's goal, deriving the ticket from the branch name or recent commits; with a ticket ID, fetches the goal and resolves the branch from the ticket's [GWAITH] forge comment or naming conventions; with a URL, weighs an open PR/MR against its ticket. Reads by default — plain forms render to chat. Two opt-in write verbs: `post` threads a [DOOM] verdict onto the ticket (confirm-once); `comment` posts it on the PR/MR (confirm-once). The verdict pronounces faithfulness — Covered / Missing / Scope-crept — against the ticket's [COUNSEL]/[PLAN] comment, the ticket's own description, and the parent ticket's acceptance criteria, as returned by the council fetch hooks. Where Mithrandir weighs whether the code is good, Mandos weighs whether it is the right code. The `--deep` flag runs a per-criterion fan-out. The `--plain` and `--lore` flags override the tone default and are mutually exclusive. The `--repo <path>` flag points the branch-path at a checkout other than the working directory. Advisory — never auto-gates a merge.
 purpose: Weighs a branch, ticket, or PR/MR against its ticket's goal and renders a faithfulness verdict.
 user_invocable: true
 stage: weigh
@@ -30,6 +30,7 @@ Námo, Keeper of the Halls of Waiting, is the Doomsman of the Valar — he who w
 # flags (compose with any read or write form):
 --deep                       # per-criterion fan-out
 --plain / --lore             # tone override (mutually exclusive)
+--repo <path>                # branch-path only: weigh the checkout at <path>, not the working directory
 ```
 
 Dispatch on the **first positional argument**:
@@ -44,6 +45,8 @@ Dispatch on the **first positional argument**:
 The flags `--plain` and `--lore` may appear anywhere after the verb/URL; they are mutually exclusive. If both are passed, stop with: *"`--plain` and `--lore` cannot stand together; choose one tongue."*
 
 The `--deep` flag may also appear anywhere after the verb/URL. It composes with any path or tone flag — it changes the *depth* of the weighing, not the voice. See *`--deep` — per-criterion fan-out* below; here it is accepted, parsed, and passed into the weighing step.
+
+The `--repo <path>` flag rides the **branch-path only**: it names the checkout to weigh, for a caller whose working directory cannot stand in it (a forge workspace cloned under `$TMPDIR`, which the Bash tool's cwd will not hold). It is the one flag bearing a value: strip `--repo` and the token after it before positional dispatch, so the path is never read as a verb, URL or ticket-id. It composes with every other flag. If a positional remains after the strip — a URL, a ticket-id, `post` or `comment` — stop with: *"`--repo` weighs a local branch; a URL, a ticket-id, `post` and `comment` name their own deed."* If `--repo` has no value, or the token after it is another flag, stop with: *"`--repo` needs the path of a checkout."* Then check the path with `git -C <path> rev-parse --is-inside-work-tree` before any other step; if it is not a git work tree, stop with: *"`<path>` is no git checkout — Mandos has nothing there to weigh."* Where both the positional error and a bad path apply, the positional error is the one named.
 
 ## Tracker routing
 
@@ -111,6 +114,8 @@ The folded decree — items from all three sources, each tagged `[COUNSEL]`, `<t
 Mandos walks one of three paths to gather the diff and the decree, chosen by how he was summoned.
 
 ### Branch-path (no positional argument)
+
+With `--repo <path>`, every `git` command this path runs — in the steps below — runs as `git -C <path> …`, a `git` nested inside `$(…)` included. Without it, all use the current working directory.
 
 #### 1. Resolve the base
 
