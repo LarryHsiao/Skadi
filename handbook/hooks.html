@@ -465,6 +465,14 @@
             <td>Analyze, report, execute, mark-run, and project-scan helpers for <code>/cleanup-dev</code> (the last finds per-project build artifacts under <code>$HOME</code>, read-only)</td>
           </tr>
           <tr>
+            <td><span class="name">tidy-scan</span></td>
+            <td>Judge every branch and linked worktree of a repo for <code>/tidy</code> — safe to clear, or why it is held — and, on its <code>delete</code> verb, remove only the safe ones with <code>git branch -d</code>, never by force</td>
+          </tr>
+          <tr>
+            <td><span class="name">tidy-ticket</span></td>
+            <td>Print <code>done</code>, <code>open</code> or <code>unknown</code> for a Jira or YouTrack key, so <code>/tidy</code> keeps a merged branch whose ticket is still open</td>
+          </tr>
+          <tr>
             <td><span class="name">preflight-check</span></td>
             <td>Emit the preflight checklist state consumed by <code>/preflight</code></td>
           </tr>

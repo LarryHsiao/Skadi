@@ -143,6 +143,7 @@
       "Bash(~/.claude/hooks/amon-din-teamcity.sh:*)",
       "Bash(~/.claude/hooks/amon-din-github.sh:*)",
       "Bash(~/.claude/hooks/skadi-worktree.sh:*)",
+      "Bash(~/.claude/hooks/tidy-scan.sh:*)",
       "Bash(~/.claude/hooks/feanor-shot.sh:*)",
       "Bash(~/.claude/hooks/feanor-flutter-shot.sh:*)",
       "Bash(~/.claude/hooks/feanor-sample-color.sh:*)",
