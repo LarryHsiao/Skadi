@@ -162,6 +162,7 @@ loop from sizing to "done". Recorded, they look like this:
 | `hooks/` | Shell scripts that run before/after tool calls, or serve as a skill's hands. See handbook chapter IX |
 | `hooks/lint.sh` | Shellcheck gate over the scripts a branch changed — `./hooks/lint.sh` (add paths to widen it) |
 | `hooks/orthanc-copy.py` | Saves a block meant for hand-copying and prints the `⧉ copy:` marker [Orthanc](#the-terminal-orthanc) turns into a click-to-copy link |
+| `hooks/orthanc-folder.py` | Writes the session's current folder to the file `ORTHANC_FOLDER_FILE` names, so [Orthanc](#the-terminal-orthanc)'s Git pane can follow an agent into another worktree; silent when the variable is unset |
 | `skills/` | Custom slash-command skills. See handbook chapters III and VI |
 | `docs/` | Style guides, tool guides, and workflow notes referenced from `CLAUDE.md` via `@docs/...` |
 | `output-styles/` | Output style definitions, copied into `~/.claude/output-styles/`; `tolkien-narrator` is the default `outputStyle` in `settings.json` |
@@ -178,7 +179,9 @@ loop from sizing to "done". Recorded, they look like this:
 count, which hands each `*-reminder.sh` hook to `bash`; check it there with
 `bash hooks/pulse-scan.test.sh`. The PR review collector behind its PR panel
 reads `gh` / `glab` output as UTF-8 for Windows' sake, and that path is unrun
-there too; check it with `python hooks/test_pr_review_collect.py`.
+there too; check it with `python hooks/test_pr_review_collect.py`. Nor has
+`hooks/orthanc-folder.py` run there; check it with
+`python hooks/test_orthanc_folder.py`.
 
 ## Machine-local state
 

@@ -223,6 +223,15 @@
             "command": "~/.claude/hooks/destructive-warn.sh"
           }
         ]
+      },
+      {
+        "matcher": "Bash|EnterWorktree|ExitWorktree",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/orthanc-folder.py"
+          }
+        ]
       }
     ],
     "PreToolUse": [
@@ -340,6 +349,10 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/ping-pong.sh"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/orthanc-folder.py"
           }
         ]
       }
@@ -370,6 +383,10 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/tone-external-inject.py"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/orthanc-folder.py"
           }
         ]
       }
