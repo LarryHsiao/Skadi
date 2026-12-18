@@ -33,8 +33,9 @@ passes are `~/.claude/hooks/halbarad-forge.sh`, which keeps the `prs` and `mrs`
 state itself:
 
 - `halbarad-jira.sh cursor get <source>` / `cursor set <source> <iso-utc>` —
-  one cursor per source (`mail`, `jira`, `prs`, `mrs`). Teams keeps no cursor
-  here: its poller (inside `/gwaihir`) reads its own delta.
+  one cursor per source (`mail`, `teams`, `jira`, `prs`, `mrs`). The `teams`
+  cursor sizes the window of `/gwaihir`'s connector fallback; the Vör poller,
+  when it is set up, reads its own delta and ignores it.
 - `halbarad-jira.sh last put <source>` (JSON on stdin) / `last get <source>` —
   the full list of the latest brief, for the drill-down.
 
@@ -58,21 +59,30 @@ Gather every source before rendering anything. Fetch each source once.
 
 Do not copy `/gwaihir`'s logic; run it and take its result as data.
 
-- Mail window: read `cursor get mail`. Pass `/gwaihir` the whole number of hours
-  from that cursor to `NOW`, rounded up, at least `1`; with no cursor, `24`.
-- Run `/gwaihir <hours>` and use what it gathered — worth-a-look mail rows,
+- Windows: read `cursor get mail` and `cursor get teams`. Each window is the
+  whole number of hours from its cursor to `NOW`, rounded up, at least `1`; with
+  no cursor, `24`.
+- Run `/gwaihir mail <mail-hours>` and `/gwaihir teams <teams-hours>` — two
+  runs, since the two windows differ — and use what they gathered:
+  worth-a-look mail rows,
   Teams threads (`@you:` mentions first, then `Q:` questions), the routine
   tallies, and its footer notes. Print none of its own brief; step 5 prints
   the one brief.
 - Times in `/gwaihir`'s rows are local; compare them with the cursor in local
   time. Drop every mail row received at or before the mail cursor — `/gwaihir` asks
   for unread mail by whole hours, so rows from before the cursor can come back.
-  Teams needs no such cut: its poller already returns only the delta.
+  Teams threads carry no time and need no such cut; the whole-hour rounding can
+  show up to an hour of Teams messages a second time, and that is accepted.
 - Mail is **answered** when `/gwaihir` did not footnote it silent. When it is
   answered and at least one message (worth-a-look or routine) is new, run
   `cursor set mail NOW`; when nothing is new, leave the cursor. When it is
   silent, leave the cursor and carry `/gwaihir`'s reason forward.
-- Teams silent → carry the reason forward as a footnote.
+- Teams is **answered** when `/gwaihir` did not footnote it silent. When it is
+  answered and at least one thread (surfaced or routine) is new, run
+  `cursor set teams NOW`; when nothing is new, leave the cursor.
+- Teams silent → leave its cursor and carry the reason forward as a footnote.
+- A Teams row marked `@you?:` is `/gwaihir`'s name match, a guess; keep the `?`
+  in the brief.
 - Keep the full mail and Teams lists for the drill-down:
   `last put mail` and `last put teams`, each fed a small JSON object
   (`{"worth":[…],"routine":N}` for mail, `{"threads":[…],"routine":N}` for
@@ -216,7 +226,7 @@ rest), the carried items after the new ones, each with `(unread)` after its key.
 When a source has more, end its list with `+N more — /halbarad <source>`.
 
 - Mail item: `<local time>  <sender>  <subject>`.
-- Teams item: `<thread>  @you: | Q:  <text>`.
+- Teams item: `<thread>  @you: | @you?: | Q:  <text>`.
 - Jira item: the ticket line `<KEY>  <summary>`, a second line with the change
   (`Done → Reopened · 08:41`, `reassigned to you by <who>`, `mentions you`,
   `comment by <who> <time>`, `<field> change by <who>`), and
