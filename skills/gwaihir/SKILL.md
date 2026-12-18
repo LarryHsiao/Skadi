@@ -1,6 +1,6 @@
 ---
 name: gwaihir
-description: Use when the user runs /gwaihir [channel] [hours]. Gathers Outlook mail and Microsoft Teams messages into one read-only "what needs me?" brief — the communications analog of /palantír. Surfaces the few items worth a look (mail) and the threads that want a reply (Teams); never acts. Renders whichever source answers and footer-notes a silent one (Teams stays dormant until tenant consent). Actions stay with /triage and /vor.
+description: Use when the user runs /gwaihir [channel] [hours]. Gathers Outlook mail and Microsoft Teams messages into one read-only "what needs me?" brief — the communications analog of /palantír. Surfaces the few items worth a look (mail) and the threads that want a reply (Teams); never acts. Renders whichever source answers and footer-notes a silent one (Teams comes from the Vör poller when it is set up, else from the Microsoft 365 connector). Actions stay with /triage and /vor.
 purpose: Gathers Outlook mail and Teams messages into one read-only brief of what needs attention.
 user_invocable: true
 stage: intake
@@ -20,9 +20,9 @@ surfaces. It never acts.**
 
 - `mail` → mail channel only.
 - `teams` → Teams channel only.
-- A bare integer → the mail lookback window in hours (default `24`). Mirrors
-  `/triage`. Ignored when scope is `teams` — Teams has no window; its poller
-  reads the delta since its last cursor.
+- A bare integer → the lookback window in hours (default `24`). Mirrors
+  `/triage`. For Teams it applies only to the connector fallback (step 2);
+  the poller ignores it and reads the delta since its own cursor.
 - No args → both channels, 24h mail window.
 
 If the integer is non-numeric or absent, default to `24` without prompting.
@@ -75,18 +75,44 @@ Run the poller and read its exit code first:
 
     ~/.claude/hooks/vor-teams-poll.sh
 
-- `2` — dormant (no `sources.txt`, or no `vor-graph-token`). Set the Teams
-  source unavailable with reason `dormant — tenant consent pending`.
-- `3` — a tool (`jq`/`curl`) is missing. Set unavailable, reason
-  `missing tool: <name>`.
-- `4` — Graph denied or errored. Set unavailable, reason
-  `consent for Chat.Read/ChannelMessage.Read.All not yet granted`.
+- `2` — dormant (no `sources.txt`, or no `vor-graph-token`). Use the
+  connector fallback below.
+- `3` — a tool (`jq`/`curl`) is missing. Use the connector fallback below; if
+  it is also unavailable, reason `missing tool: <name>`.
+- `4` — Graph denied or errored. Use the connector fallback below; if it is
+  also unavailable, reason `consent for Chat.Read/ChannelMessage.Read.All not
+  yet granted`.
 - `0` — proceed. Stdout is a JSON array of normalized messages
   (`{id, sender, text, thread, timestamp, mentionsMe}`); an empty array means
   nothing new (no surfaced threads, `routineTeams = 0`).
 
+**Connector fallback.** When the poller exits `2`, `3` or `4`, read Teams through
+the same **Microsoft 365 connector** as mail. Load
+`mcp__claude_ai_Microsoft_365__chat_message_search` with ToolSearch. When the
+tool is absent, or its call fails for want of `Chat.Read` /
+`ChannelMessage.Read.All`, set Teams unavailable with reason `Teams: poller
+dormant and connector not available — <reason>`.
+
+- Search `query: "*"` with `afterDateTime` set to `hours` ago, 25 a page,
+  following `nextOffset` for at most **4 pages** (100 messages). When the cap
+  stops the read with results still waiting, add the footer note `Teams: read
+  the newest 100 messages of the window — older ones not seen`.
+- Drop bots: a message whose `from.email` is null, or whose sender is
+  `Workflows`, `Jira Cloud` or another app. These count in no tally.
+- Group by `chatId` (the thread). The connector returns no mention flag, so a
+  thread is a **mention** (`kind = mention`, shown `@you?:`) when a message
+  from someone else — a `from.email` other than the user's own (`get_me`) —
+  has a `summary` holding the user's display name (the Latin and the Chinese
+  form both count) or a line of `~/.skadi/vor/me.names`. The file is optional
+  (with none, the display name alone decides): one nickname per line, blank
+  lines ignored, matched as a case-insensitive substring. This is a guess and
+  the row says so with the `?`. A thread with a message whose text carries `?` or `？` is a
+  **question**.
+- Pass a message's text through as the connector gives it (`summary`, a
+  preview); read no full body.
+
 Organize as `/vor` does: group by `thread`. Surface, in order, threads where
-`mentionsMe` is true (`kind = mention`), then threads asking a direct question
+`mentionsMe` is true or the fallback's name match hit (`kind = mention`), then threads asking a direct question
 (`kind = question`); collapse the rest into a `routineTeams` count. Drop pure
 noise (joins, reactions, automated notices).
 
@@ -116,7 +142,8 @@ chosen scope is neither queried nor noted.
   needs-reply). Drop a channel's clause from the header when that channel is
   unavailable or out of scope.
 - A Teams row is prefixed `@you:` when `kind = mention`, `Q:` when
-  `kind = question`.
+  `kind = question`. A mention found by the connector fallback's name match is
+  prefixed `@you?:` instead, and ranks with the mentions.
 - The Routine line is a single per-channel tally; omit a channel whose routine
   count is zero or that was unavailable. If both channels have zero routine,
   omit the line.
@@ -126,8 +153,8 @@ chosen scope is neither queried nor noted.
 **Footer notes** — one line per silent source, beneath the brief:
 
 - `Mail: connector not connected — enable it at claude.ai → Settings → Connectors`
-- `Teams: <reason>` — the reason string from step 2 (e.g. `dormant — tenant
-  consent pending`).
+- `Teams: <reason>` — the reason string from step 2 (e.g. `poller dormant and
+  connector not available — <reason>`).
 
 **Both silent (or both empty), when both were in scope:** render only
 
@@ -138,8 +165,9 @@ with any source-gap footer notes beneath it, so the user knows *why* it is empty
 
 ## Read-only guarantee
 
-Gwaihir issues only read-shaped calls: the connector's `outlook_email_search`,
-the `vor-teams-poll.sh` GET poller, and the `outlook-classify.sh` lookup. It has
+Gwaihir issues only read-shaped calls: the connector's `outlook_email_search`
+and `chat_message_search`, the `vor-teams-poll.sh` GET poller, and the
+`outlook-classify.sh` lookup. It has
 no mark-read, no move, no post, no draft-send, and no run-stamp. Never add one —
 mutation is out of scope; the acting verbs live in `/triage` and `/vor`.
 

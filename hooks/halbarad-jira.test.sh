@@ -124,6 +124,9 @@ HALBARAD_CURSOR_FILE="$CF7" bash "$TOOL" cursor set mail "2026-11-24T07:00:00Z" 
 check "cursor get returns the latest mail value" "2026-11-24T07:00:00Z" "$(HALBARAD_CURSOR_FILE="$CF7" bash "$TOOL" cursor get mail 2>/dev/null)"
 check "cursor get leaves the jira value alone" "$CURSOR" "$(HALBARAD_CURSOR_FILE="$CF7" bash "$TOOL" cursor get jira 2>/dev/null)"
 check "cursor get of an unset source is empty" "" "$(HALBARAD_CURSOR_FILE="$CF7" bash "$TOOL" cursor get teams 2>/dev/null)"
+HALBARAD_CURSOR_FILE="$CF7" bash "$TOOL" cursor set teams "2026-11-24T08:00:00Z" >/dev/null 2>&1
+check "cursor set then get serves the teams source" "2026-11-24T08:00:00Z" "$(HALBARAD_CURSOR_FILE="$CF7" bash "$TOOL" cursor get teams 2>/dev/null)"
+check "setting teams leaves the mail value alone" "2026-11-24T07:00:00Z" "$(HALBARAD_CURSOR_FILE="$CF7" bash "$TOOL" cursor get mail 2>/dev/null)"
 
 # ── 8 · last verbs keep each source's full list for the drill-down ──
 CF8="$ROOT/cursor8.md"
@@ -134,6 +137,8 @@ check "last get of an unstored source is empty" "" "$(HALBARAD_CURSOR_FILE="$CF8
 printf '%s' '{"tickets":[]}' | HALBARAD_CURSOR_FILE="$CF8" bash "$TOOL" last put jira >/dev/null 2>&1
 check "a later last put replaces the earlier one" '{"tickets":[]}' "$(HALBARAD_CURSOR_FILE="$CF8" bash "$TOOL" last get jira 2>/dev/null)"
 check "last put never touches the cursor file" "" "$(cat "$CF8" 2>/dev/null)"
+printf '%s' '{"threads":[],"routine":3}' | HALBARAD_CURSOR_FILE="$CF8" bash "$TOOL" last put teams >/dev/null 2>&1
+check "last get serves the teams list apart from jira" '{"threads":[],"routine":3}' "$(HALBARAD_CURSOR_FILE="$CF8" bash "$TOOL" last get teams 2>/dev/null)"
 
 # ── 9 · a non-empty Jira run stores its own full list; an empty one leaves it ──
 FX="$ROOT/fx9"; build_fixture "$FX"
