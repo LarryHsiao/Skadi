@@ -100,10 +100,14 @@ dormant and connector not available — <reason>`.
 - Drop bots: a message whose `from.email` is null, or whose sender is
   `Workflows`, `Jira Cloud` or another app. These count in no tally.
 - Group by `chatId` (the thread). The connector returns no mention flag, so a
-  thread is a **mention** (`kind = mention`, shown `@you?:`) when a message's
-  `summary` holds the user's display name (`get_me`; the Latin and the Chinese
-  form both count). This is a guess and the row says so with the `?`. A thread
-  with a message whose text carries `?` or `？` is a **question**.
+  thread is a **mention** (`kind = mention`, shown `@you?:`) when a message
+  from someone else — a `from.email` other than the user's own (`get_me`) —
+  has a `summary` holding the user's display name (the Latin and the Chinese
+  form both count) or a line of `~/.skadi/vor/me.names`. The file is optional
+  (with none, the display name alone decides): one nickname per line, blank
+  lines ignored, matched as a case-insensitive substring. This is a guess and
+  the row says so with the `?`. A thread with a message whose text carries `?` or `？` is a
+  **question**.
 - Pass a message's text through as the connector gives it (`summary`, a
   preview); read no full body.
 
