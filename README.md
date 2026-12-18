@@ -172,7 +172,6 @@ loop from sizing to "done". Recorded, they look like this:
 | `handbook/` | The HTML handbook — the cover, the nine chapters above, and the two animated reels (`reel-*.html`) that open chapters I and II |
 | `handbook.sh` | Open the handbook, served by the situation board — `./handbook.sh` |
 | `tests/` | Python tests for the Jira hooks and the skeleton-rung deriver, plus a guard that no handbook page breaks a line inside Chinese text; the rest ride beside their hooks as `*.test.sh` / `test_*.py` |
-| `CLAUDE.stub.md` | The one-line marker left in `~/.claude/` pointing at whichever profile root holds the live config |
 
 `/nardol` and its script are untested on Windows; check them there with
 `python3 hooks/test_sweep_watches.py`. So is the `/este` pulse's reminder

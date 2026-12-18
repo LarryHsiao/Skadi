@@ -1,18 +1,17 @@
 #!/bin/bash
 # Offline tests for install.sh's global CLAUDE.md choice. The contract: the
-# default root (~/.claude) takes the one-line stub only when a profile root
-# actually stands beside it. Claude Code loads ~/.claude/CLAUDE.md as a baseline
-# alongside whichever profile is active, so on a two-root machine the full file
-# would arrive twice in one context window — that is what the stub cures. On a
-# single-root machine ~/.claude *is* the active root, and stubbing it would
-# leave the global rules nowhere at all.
+# default root (~/.claude) carries no CLAUDE.md when a profile root actually
+# stands beside it — Claude Code ignores it there (CLAUDE_CONFIG_DIR is set) and
+# warns about it. A copy or a one-line stub left by an earlier install is
+# removed; any other content is left alone. On a single-root machine ~/.claude *is* the
+# active root and must carry the full global rules.
 # Run: bash install.test.sh
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 INSTALL="$HERE/install.sh"
 FULL="$HERE/CLAUDE.md"
-STUB="$HERE/CLAUDE.stub.md"
+LEGACY_STUB='# Active config lives in the profile root (e.g. ~/.claude-personal or ~/.claude-work).'
 pass=0
 fail=0
 
@@ -21,17 +20,17 @@ check() { # desc expected actual
   else echo "  FAIL · $1 — expected [$2] got [$3]"; fail=$((fail + 1)); fi
 }
 
-# Which of the two sources landed at the given path. The whole file is compared,
-# not its first line, so a reworded stub cannot quietly pass for the full text.
+# What stands at the given path. The whole file is compared, not its first
+# line, so a reworded copy cannot quietly pass for the full text.
 which_claude_md() { # path
-  if cmp -s "$1" "$FULL"; then echo "full"
-  elif cmp -s "$1" "$STUB"; then echo "stub"
-  else echo "neither"; fi
+  if [[ ! -e "$1" ]]; then echo "absent"
+  elif cmp -s "$1" "$FULL"; then echo "full"
+  else echo "other"; fi
 }
 
 # Each case drives the real script against its own throwaway HOME, so a profile
 # root one case creates cannot be seen by another. ~19s per run on Windows;
-# three runs is the price of testing install.sh itself rather than a copy of its
+# that is the price of testing install.sh itself rather than a copy of its
 # condition, which would pass while the script stayed broken.
 run_install() { # home root
   HOME="$1" SKADI_LOCAL_SETTINGS="$1/settings.local.json" bash "$INSTALL" "$2" >/dev/null 2>&1
@@ -62,12 +61,45 @@ run_install "$TMP/alone" "$TMP/alone/.claude"
 actual_alone="$(which_claude_md "$TMP/alone/.claude/CLAUDE.md")"
 check "default root alone takes the full CLAUDE.md" "$expected_alone" "$actual_alone"
 
-# ── 2 · a profile root stands beside it: the default root steps aside ──
-expected_beside="stub"
+# ── 2 · a profile root stands beside it: the default root carries no file ──
+expected_beside="absent"
 mkdir -p "$TMP/beside/.claude" "$TMP/beside/.claude-personal"
 run_install "$TMP/beside" "$TMP/beside/.claude"
 actual_beside="$(which_claude_md "$TMP/beside/.claude/CLAUDE.md")"
-check "default root beside a profile root takes the stub" "$expected_beside" "$actual_beside"
+check "default root beside a profile root carries no CLAUDE.md" "$expected_beside" "$actual_beside"
+
+# ── 2b · a stub left by an earlier install is removed ──
+expected_legacy="absent"
+mkdir -p "$TMP/legacy/.claude" "$TMP/legacy/.claude-personal"
+printf '%s\n' "$LEGACY_STUB" > "$TMP/legacy/.claude/CLAUDE.md"
+run_install "$TMP/legacy" "$TMP/legacy/.claude"
+actual_legacy="$(which_claude_md "$TMP/legacy/.claude/CLAUDE.md")"
+check "a legacy stub beside a profile root is removed" "$expected_legacy" "$actual_legacy"
+
+# ── 2c · an earlier full copy is removed once a profile root joins it ──
+expected_earlier="absent"
+mkdir -p "$TMP/earlier/.claude" "$TMP/earlier/.claude-personal"
+earlier_commit="$(git -C "$HERE" log -2 --format=%H -- CLAUDE.md | tail -1)"
+git -C "$HERE" show "$earlier_commit:CLAUDE.md" > "$TMP/earlier/.claude/CLAUDE.md"
+run_install "$TMP/earlier" "$TMP/earlier/.claude"
+actual_earlier="$(which_claude_md "$TMP/earlier/.claude/CLAUDE.md")"
+check "an earlier full copy beside a profile root is removed" "$expected_earlier" "$actual_earlier"
+
+# ── 2d · a CLAUDE.md skadi never wrote is left alone ──
+expected_own="my own notes"
+mkdir -p "$TMP/own/.claude" "$TMP/own/.claude-personal"
+printf 'my own notes\n' > "$TMP/own/.claude/CLAUDE.md"
+run_install "$TMP/own" "$TMP/own/.claude"
+actual_own="$(cat "$TMP/own/.claude/CLAUDE.md")"
+check "a user-authored CLAUDE.md beside a profile root is kept" "$expected_own" "$actual_own"
+
+# ── 2e · nor is one that matches some other file of the repo ──
+expected_other="other"
+mkdir -p "$TMP/other/.claude" "$TMP/other/.claude-personal"
+git -C "$HERE" show HEAD:docs/style/general.md > "$TMP/other/.claude/CLAUDE.md"
+run_install "$TMP/other" "$TMP/other/.claude"
+actual_other="$(which_claude_md "$TMP/other/.claude/CLAUDE.md")"
+check "a CLAUDE.md that matches another repo file is kept" "$expected_other" "$actual_other"
 
 # ── 3 · the profile root itself always carries the full rules ──
 expected_profile="full"
@@ -98,10 +130,10 @@ run_install "$TMP/profile" "$TMP/profile/.claude-personal"
 actual_full_excluded="$(exclusions "$TMP/profile" "$TMP/profile/.claude-personal")"
 check "full CLAUDE.md is excluded once across two runs" "$expected_full_excluded" "$actual_full_excluded"
 
-# ── 6 · a stub root adds no entry ──
-expected_stub_excluded="absent"
-actual_stub_excluded="$([[ -e "$TMP/beside/settings.local.json" ]] && echo "present" || echo "absent")"
-check "stub root writes no local settings" "$expected_stub_excluded" "$actual_stub_excluded"
+# ── 6 · a root with no CLAUDE.md adds no entry ──
+expected_none_excluded="absent"
+actual_none_excluded="$([[ -e "$TMP/beside/settings.local.json" ]] && echo "present" || echo "absent")"
+check "a root with no CLAUDE.md writes no local settings" "$expected_none_excluded" "$actual_none_excluded"
 
 # ── 7 · invalid settings survive, and the install still completes ──
 expected_broken="0:{ not json:1"

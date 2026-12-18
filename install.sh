@@ -292,8 +292,8 @@ case "$MODE" in
     # A fresh machine is registered with one pair, not three. A second profile
     # is a choice the user makes with --pair, never a default they never asked
     # for: two of the three homes would stand empty, and the mere existence of
-    # a ~/.claude-* sibling flips ~/.claude/CLAUDE.md to the stub on the next
-    # run — a live root quietly demoted to a signpost. print_profile_hint below names
+    # a ~/.claude-* sibling makes the next run remove ~/.claude/CLAUDE.md — a live
+    # root quietly stripped of its rules. print_profile_hint below names
     # how to add one, so the capability stays discoverable without being taken.
     if [ ! -s "$registry" ]; then
       mkdir -p "$(dirname "$registry")"
@@ -326,7 +326,7 @@ mkdir -p "$CLAUDE_DIR"
 # settings.json is absent: install_settings compares the rendered text instead.
 hash_tree SRC_MD5 \
   "$REPO/hooks" "$REPO/skills" "$REPO/docs" "$REPO/output-styles" \
-  "$REPO/CLAUDE.md" "$REPO/CLAUDE.stub.md" "$REPO/statusline.sh" \
+  "$REPO/CLAUDE.md" "$REPO/statusline.sh" \
   "$REPO/previews/henneth/skadi-theme.css"
 
 live=()
@@ -342,30 +342,38 @@ if [ ${#live[@]} -gt 0 ]; then
   hash_tree DST_MD5 "${live[@]}"
 fi
 
-# Global CLAUDE.md — the full file, save for one case. Claude Code loads
-# ~/.claude/CLAUDE.md as a baseline beside whichever profile root is active, so
-# on a machine that HAS a profile root the full text would arrive twice in one
-# context window; there the default root takes the stub instead. Where no
-# profile root stands, ~/.claude *is* the active root and must carry the rules —
-# keying on the path alone (as this once did) left them nowhere. compgen's
-# trailing slash matches directories only, so ~/.claude.json cannot pass for one.
-claude_md="$REPO/CLAUDE.md"
+# Global CLAUDE.md — the full file, save for one case. Where a profile root
+# stands beside ~/.claude, Claude Code (with CLAUDE_CONFIG_DIR set) no longer
+# loads ~/.claude/CLAUDE.md, and warns that it is being ignored; so the default
+# root carries none. What an earlier install left there is removed: the old
+# one-line stub, or a full copy, known by matching a past version of this
+# repo's CLAUDE.md. Any other content is the user's own and stays. Where no profile root
+# stands, ~/.claude *is* the active root and must carry the rules — keying on
+# the path alone (as this once did) left them nowhere. compgen's trailing slash
+# matches directories only, so ~/.claude.json cannot pass for one.
+legacy_stub='# Active config lives in the profile root (e.g. ~/.claude-personal or ~/.claude-work).'
+skadi_wrote() { # path
+  local blob
+  [ "$(cat "$1")" = "$legacy_stub" ] && return 0
+  blob="$(git hash-object "$1")" || return 1
+  # Not grep -q: it would end git log early, and pipefail reads that as a miss.
+  git -C "$REPO" log --format= --raw --no-abbrev -- CLAUDE.md 2>/dev/null \
+    | grep -F "$blob" >/dev/null
+}
 if [ "$CLAUDE_DIR" = "$HOME/.claude" ] && compgen -G "$HOME/.claude-*/" >/dev/null; then
-  claude_md="$REPO/CLAUDE.stub.md"
-fi
-install_file "$claude_md" "$CLAUDE_DIR/CLAUDE.md"
-
-# A session inside this clone loads the repo's CLAUDE.md and the installed copy
-# of it, the same rules twice. Name each full copy in the clone's git-ignored
-# local settings, so only the repo's loads here; other repos are unaffected.
-# SKADI_LOCAL_SETTINGS lets the tests aim this away from the real file.
-exclude_installed_copy() {
+  if [ -f "$CLAUDE_DIR/CLAUDE.md" ] && skadi_wrote "$CLAUDE_DIR/CLAUDE.md"; then
+    rm "$CLAUDE_DIR/CLAUDE.md"
+    echo "removed:        $CLAUDE_DIR/CLAUDE.md (a profile root carries the rules)"
+  fi
+else
+  install_file "$REPO/CLAUDE.md" "$CLAUDE_DIR/CLAUDE.md"
+  # A session inside this clone loads the repo's CLAUDE.md and the installed copy
+  # of it, the same rules twice. Name each full copy in the clone's git-ignored
+  # local settings, so only the repo's loads here; other repos are unaffected.
+  # SKADI_LOCAL_SETTINGS lets the tests aim this away from the real file.
   python3 "$REPO/hooks/claude-md-excludes.py" \
     "${SKADI_LOCAL_SETTINGS:-$REPO/.claude/settings.local.json}" "$CLAUDE_DIR/CLAUDE.md" \
     || echo "warning: $CLAUDE_DIR/CLAUDE.md not excluded from this clone; the install continues" >&2
-}
-if [ "$claude_md" = "$REPO/CLAUDE.md" ]; then
-  exclude_installed_copy
 fi
 
 # Global settings (with {{SKADI_ROOT}} substitution)

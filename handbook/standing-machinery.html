@@ -241,8 +241,8 @@ graph TD
           A fresh machine is registered with <b>one</b> pair, not three, and
           the reasoning is worth drawing out: two of the three homes would
           stand empty, and the mere existence of a <code>~/.claude-*</code>
-          sibling flips <code>~/.claude/CLAUDE.md</code> to the stub on the
-          next run — quietly demoting a live root to a signpost. A second
+          sibling makes the next run remove <code>~/.claude/CLAUDE.md</code>
+          — quietly stripping a live root of its rules. A second
           profile is a choice made with <code>--pair</code>, never a default
           taken on the user's behalf. Launching a profile once paired is
           <code>CLAUDE_CONFIG_DIR</code> / <code>CODEX_HOME</code>, which the
@@ -314,8 +314,8 @@ graph TD
         <p>
           一台全新的機器只會登記<b>一組</b>，不是三組，這個理由值得寫清楚：三個 home 裡有兩個會是空的，而且光是
           <code>~/.claude-*</code> 這種 sibling 存在，就會讓
-          <code>~/.claude/CLAUDE.md</code> 在下一次執行時翻成 stub——
-          悄悄把一個活著的 root 降級成路標。第二個 profile 是用
+          <code>~/.claude/CLAUDE.md</code> 在下一次執行時被移除——
+          悄悄讓一個活著的 root 失去規則。第二個 profile 是用
           <code>--pair</code> 主動做出的選擇，絕不是替使用者預設好的。配好之後要啟動某個 profile，就是
           <code>CLAUDE_CONFIG_DIR</code> / <code>CODEX_HOME</code>，
           install 的提示文字會直接點名。
