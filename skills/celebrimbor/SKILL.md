@@ -309,7 +309,7 @@ Anything else: treat as drafting failure. Go to step 10, surface the malformed r
 
 ### 7. Verification rung — analyze and weigh before the forge
 
-The smith has returned `[FORGED]` with commits in the workspace. Before the branch reaches the forge, it is weighed twice — once by the static-checks gate (the project's lint / format / build / test toolchain), once by Mithrandir — and mended until clean. This rung runs in the workspace acquired in step 5; the source repo is never touched.
+The smith has returned `[FORGED]` with commits in the workspace. Before the branch reaches the forge, it is weighed three times — once by the static-checks gate (the project's lint / format / build / test toolchain), once by Mithrandir, once by Mandos against the ticket — and mended until clean, bar Mandos's check, which only reports. This rung runs in the workspace acquired in step 5; the source repo is never touched.
 
 a. **Static-analysis & format gate (language-aware).** Resolve and run the project's full toolchain fresh, **from the workspace**, reusing Argonath's detector so the commands match the stack rather than reinventing per-language logic:
 
@@ -336,11 +336,17 @@ c. **Mend until clean.** Gather the findings — the failing static checks from 
 - Re-summon the smith (step 6's dispatch, same workspace and branch) in **mend mode**: pass the findings under a `## Findings to mend` header — each `To pass` entry with its `Fix:` line — and instruct it to fix every one it can by following that route, re-run the failing checks to confirm clean, and commit. A row whose `Fix:` offers options, admits the route is unclear, or will not work on reading the cited line is left unfixed and named with its reason in the returned `[FORGED]` body, never fixed by improvising a different edit. It returns a fresh `[FORGED]` block — keep its body for step 9.
 - Re-run (a) and (b) to confirm. Repeat at most **twice** (two mend passes total); the cap is the backstop against an endless loop. A row the smith left with a stated reason does not call for another pass; it stands as open and goes to 7d's known debt.
 
-d. **After the cap — open anyway, name the debt.** If findings remain once the mend loop ends (the cap is reached, or only rows the smith left with a stated reason stand), do **not** abort. Carry the remaining findings into the PR body that step 9 will pipe to the forge hook — append a `## Known debt — verification` section listing each standing static-check failure and Mithrandir point, one per line. The work reaches the forge; the debt is named, not hidden.
+d. **After the cap — open anyway, name the debt.** If findings remain once the mend loop ends (the cap is reached, or only rows the smith left with a stated reason stand), or (f) has rows to carry, do **not** abort. Carry the remaining findings into the PR body that step 9 will pipe to the forge hook — append a `## Known debt — verification` section listing each standing static-check failure and Mithrandir point, one per line, and the Mandos rows (f) carries. The work reaches the forge; the debt is named, not hidden.
 
-e. **`--dry-run`.** Run (a) and (b) as a read-only report — print the static-checks summary (each label: ok / fail) and Mithrandir's tier and `To pass` list. Skip the mend loop (c) and the body-append (d) entirely; dry-run forges nothing to ship. The findings join the dry-run report in step 8.
+e. **`--dry-run`.** Run (a), (b) and (f) as a read-only report — print the static-checks summary (each label: ok / fail), Mithrandir's tier and `To pass` list, and Mandos's tier and rows. Skip the mend loop (c), the body-append (d) and (f)'s carry entirely; dry-run forges nothing to ship. The findings join the dry-run report in step 8.
 
-Hold for the final report: the static checks' verdict (per label), Mithrandir's tier, the count of mend passes, and any debt carried into the PR body.
+f. **Mandos's spec check — report only.** Once the mend loop (c) has ended — or been skipped, in a dry run — weigh the branch as it will ship against the ticket it answers. Invoke the `mandos` skill (Skill tool, args `--plain --repo <workspace>`). The branch is named `<TICKET-ID>-<slug>` (step 5), so Mandos reads the ticket from it and fetches the decree itself — pass it nothing. The `--repo` flag points its branch-path at the workspace, for the same reason as in (b). Never substitute another reviewer for this step. Read its tier (Faithful | Hold | Astray), whether its sources line carries *"implicit criteria — softer gate"*, and every Missing and Scope-crept row with its severity.
+
+This check only reports. Its rows never enter the mend loop (c), and its tier never decides whether step 9 opens the PR/MR: a Hold or Astray opens it all the same. If Mandos cannot run — the tracker cannot be read, a hook errors, or no ticket stands behind the branch — record `spec check: n/a (<reason>)` and carry on; this is not a failure of the run. Mandos resolves its base the same way Mithrandir does, so the stacked-base note under (b) applies here too.
+
+**Carrying the rows.** When the tier is Hold or Astray and the sources line names explicit criteria (no *"softer gate"*), append each Missing and Scope-crept row to the `## Known debt — verification` section of (d), one line each, shaped `spec: <Missing|Scope-crept> <Blocker|Nice-to-have|Nit> — <the row>`; create the section if the mend loop left none. A tier of Faithful, a softer gate, or `n/a` adds nothing to the PR body — its tier and its rows stay in the final report alone.
+
+Hold for the final report: the static checks' verdict (per label), Mithrandir's tier, the count of mend passes, Mandos's tier (or `n/a`) with its rows when they are not carried into the PR body, and any debt carried into the PR body.
 
 ### 8. Posting/creation gate
 
@@ -358,7 +364,7 @@ git -C <workspace> push -u origin <branch>
 
 In worktree mode the push reaches origin (the human's real remote) because the workspace shares the source repo's remotes. In clone-fallback mode the helper re-pointed origin at the source repo's origin during acquire, so the push reaches the same remote either way. If the push fails, surface the error and go to step 10 (keep the workspace so the human can inspect; no PR has been opened, no `[GWAITH]` posted).
 
-a. **Open.** `$BODY` is the latest `[FORGED]` body — the smith's, after any mend passes, with the `## Known debt — verification` section appended in step 7d if findings still stood. Pipe it into the resolved forge hook (run from inside the workspace so any forge CLI config is consistent):
+a. **Open.** `$BODY` is the latest `[FORGED]` body — the smith's, after any mend passes, with the `## Known debt — verification` section appended in step 7d, or 7f, if findings still stood. Pipe it into the resolved forge hook (run from inside the workspace so any forge CLI config is consistent):
 
 ```bash
 printf '%s' "$BODY" | <forge-hook> <branch> <base> <title> <draft-flag>
@@ -442,7 +448,7 @@ Report — one short block:
 - The branch name.
 - The PR/MR URL (if opened, or already open per an `exists:` line).
 - The action taken: `forged` / `aborted (<reason>)` / `dry-run` / `skipped (declined at confirm)` / `error (<reason>)`.
-- The verification verdict (step 7): the static checks' result (`clean` / `n/a` / `debt carried`), Mithrandir's tier, the count of mend passes, and any known debt carried into the PR body.
+- The verification verdict (step 7): the static checks' result (`clean` / `n/a` / `debt carried`), Mithrandir's tier, the count of mend passes, Mandos's tier (`Faithful` / `Hold` / `Astray` / `n/a (<reason>)`) with its rows when they are not carried into the PR body, and any known debt carried into the PR body.
 - The workspace disposition: `released` / `kept at <path> (<reason>)`.
 - The worklog entry: `sent` / `skipped (<reason>)` / `send failed (<error>)`.
 
