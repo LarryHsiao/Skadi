@@ -512,6 +512,8 @@ The default tone for the comment verb is **plain**; the default flips to lore on
 
 **The post carries only what the thread lacks.** Rows tagged `raised` are left out of the posted `## To pass`; `new` and `disagrees` rows stay. Where rows were left out, add one line after the list: *"Already raised in this thread, not repeated: <url>, <url>."* — the comment url of every `raised` row, a dropped one included. The tiers and the header label stand as weighed. When the row behind the chief concern was left out, the closing paragraph names the concern and points to the existing comment; if every row was raised, the `## To pass` heading is omitted.
 
+**A posted body never carries a secret value.** The thread keeps a permanent copy of the post, and `/narvi` reads it back. A finding about a secret — a key, token, password or private key in the diff — names it by file, line, variable or field, and says what it is; it does not quote the value, nor a code snippet that contains it. Where evidence would show the value, describe its place (config.js:12, the apiKey constant) and leave the characters out. The post hook refuses a body matching a private key block, an AWS access key, a `ghp_` or `glpat-` token, or a `password=` assignment with a literal value; that is a backstop for the common shapes, not a reason to rely on it.
+
 ### 3. Confirm-once gate
 
 Always ask via `AskUserQuestion` before invoking the comment hook. The slash invocation alone is **not** authority for a forge write.
@@ -541,7 +543,7 @@ On success the hook prints one line:
 commented: forge=<github|gitlab> url=<url> number=<n>
 ```
 
-On failure the hook surfaces the forge's error verbatim and exits non-zero. Surface that error and stop. Do **not** retry. The one exception is a Register refusal: an error whose text holds `body grades a person's conduct`. The hook raises it before anything is sent. Reword each sentence it names so the thing, not the person, is its subject, then run the hook once more with the new body; if that is refused too, surface the error and stop.
+On failure the hook surfaces the forge's error verbatim and exits non-zero. Surface that error and stop. Do **not** retry. There are two exceptions. The first is a Register refusal: an error whose text holds `body grades a person's conduct`. The hook raises it before anything is sent. Reword each sentence it names so the thing, not the person, is its subject, then run the hook once more with the new body; if that is refused too, surface the error and stop. The other is a secret refusal: an error whose text holds `holds a secret value`. It names the matched type, never the value. Remove the value, or the snippet that holds it, and name the secret by file, line, variable or field, then run the hook once more; if that is refused too, surface the error and stop.
 
 Common failures the hook does not paper over:
 
@@ -600,6 +602,8 @@ No further hooks run, no forge write.
 Run the read-path workflow steps 2–4 verbatim, bar 3b and the tagging at the end of step 4 — fetch metadata, fetch diff, weigh the axes. The diff is the new diff; the modified file list is the new file list. The prior verdict's body is **not** read or compared; the work is judged as it now stands. The signature match in step 2 only fixes the anchor — the verdict is fresh.
 
 **Verify mode is on by default here too**, and for the same reason as the comment verb: this path writes to the forge. It matters more, if anything — bless is read after someone has already amended their work in answer to a prior verdict, and a false finding at that moment tells them the mending failed when it did not. Pass `--no-verify` to skip the panel.
+
+The bless body follows the same rule as the comment body: it never carries a secret value (see *A posted body never carries a secret value* under the write-path's step 2).
 
 ### 4. Branch on the overall tier
 
@@ -664,7 +668,7 @@ On success the hook prints one line:
 - GitHub: `commented: forge=github url=<url> number=<n>`
 - GitLab: `replied: forge=gitlab url=<url> number=<iid> discussion=<id>`
 
-On failure the hook surfaces the forge's error verbatim and exits non-zero. Surface that error and stop. Do **not** retry. The one exception is a Register refusal: an error whose text holds `body grades a person's conduct`. The hook raises it before anything is sent. Reword each sentence it names so the thing, not the person, is its subject, then run the hook once more with the new body; if that is refused too, surface the error and stop.
+On failure the hook surfaces the forge's error verbatim and exits non-zero. Surface that error and stop. Do **not** retry. There are two exceptions. The first is a Register refusal: an error whose text holds `body grades a person's conduct`. The hook raises it before anything is sent. Reword each sentence it names so the thing, not the person, is its subject, then run the hook once more with the new body; if that is refused too, surface the error and stop. The other is a secret refusal: an error whose text holds `holds a secret value`. It names the matched type, never the value. Remove the value, or the snippet that holds it, and name the secret by file, line, variable or field, then run the hook once more; if that is refused too, surface the error and stop.
 
 ### 7. Report
 
