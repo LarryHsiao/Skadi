@@ -42,6 +42,14 @@ advises. It never posts.** You keep a hand on every send.
    suggested response in-session for the user to read and copy. **Do not send it.
    There is no send path, and you must not construct one.**
 
+   Write each draft by `~/.claude/docs/style/external-voice.md`. For this skill:
+   - One draft per thread, not a menu of options.
+   - The first sentence answers the question the thread asked.
+   - Use the thread's language, and its formality: a one-line casual message
+     gets a one-line casual reply.
+   - Mark anything the messages do not settle (a date, an owner, a decision) as
+     `[待確認：……]` / `[TBD: ...]` for the user to fill. Never guess it.
+
 4. **Surface.** Render a tight brief: the flagged threads with their suggested
    drafts, then the routine tally. If three or more threads want a reply and the
    user may be away, send one `PushNotification` ("N Teams threads need a reply").
