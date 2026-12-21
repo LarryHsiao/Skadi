@@ -197,13 +197,21 @@ it for one folder, put a whole copy of the file in the directory
 One file does not. **`~/.skadi/tone-external.md`** sets the register for every
 PR/MR and tracker comment and description Skadi writes; the *External posts*
 rule in `output-styles/tolkien-narrator.md` reads it. Its presence changes that
-default, its absence means plain human tone. It is written by hand, no install
-run recreates it, and nothing versions it — a lost disk takes it with it, so
-keep a copy somewhere private.
+default, its absence means plain human tone. Either way, `/mithrandir`'s forge
+posts and `/vor`'s drafts also follow `docs/style/external-voice.md`; where the
+two disagree on register, this file wins. It is written by hand, no install run
+recreates it, and nothing versions it — a lost disk takes it with it, so keep a
+copy somewhere private.
 
 It is kept out of this repo **deliberately**: it describes a personal
 communication register, and this repo is public. Do not "fix" the gap by
 committing it.
+
+**`~/.skadi/voice/blog/`** holds a few posts you wrote yourself, as `.md` or
+`.txt`. `/findegil` reads the three most recent in the post's language and
+copies only their cadence (sentence length, connectives, how often you hedge),
+never their facts. Without it, `/findegil` writes from its rule alone. It stays
+out of this repo for the same reason as `tone-external.md`.
 
 **`~/.skadi/profiles/<profile>/subagent-runner.md`** names the CLI a session
 in that profile hands delegated work to instead of spawning an Agent-tool
