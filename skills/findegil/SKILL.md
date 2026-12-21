@@ -43,10 +43,11 @@ the ordinary register.
 
 1. Read the notes — from the path, or from what was pasted.
 2. Pick the rule by flag, or by the notes' own language when no flag was given.
-3. Write the post under that rule, verbatim as it stands below. The rule is the
+3. Read the voice samples, if any (see *Voice samples* below).
+4. Write the post under that rule, verbatim as it stands below. The rule is the
    specification; do not paraphrase it into your own instructions.
-4. Render the post to chat inside a fenced block, so it can be copied whole.
-5. Close with the gaps list described under *Gaps, not filler*.
+5. Render the post to chat inside a fenced block, so it can be copied whole.
+6. Close with the gaps list described under *Gaps, not filler*.
 
 ## The rule — English
 
@@ -114,6 +115,19 @@ thought ends — no summary paragraph, no call to action.
 除非筆記本身就分成幾件事，否則不要下小標。想完就停 —— 不要總結段，不要
 呼籲讀者做什麼。
 ```
+
+## Voice samples
+
+The rule describes a voice; samples show it. When `~/.skadi/voice/blog/`
+exists, list its `.md` and `.txt` files, and read the three most recently
+modified ones whose language matches the chosen rule. If the folder is missing
+or holds none in that language, skip this step and say nothing about it.
+
+Use the samples for cadence only: sentence length, how paragraphs open, which
+connectives and fillers the author reaches for, how often they hedge. Never
+carry a fact, name, number or anecdote from a sample into the post; the
+invent-nothing rule covers samples as much as anything else. Where a sample
+and the rule disagree (a sample opens with a summary, say), the rule wins.
 
 ## Why the Chinese rule is a port, not a translation
 

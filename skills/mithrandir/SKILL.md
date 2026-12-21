@@ -15,7 +15,7 @@ Where Lindir reads what is written, Mithrandir weighs it. The Grey Pilgrim has w
 
 - **Judges, does not describe.** Lindir lays the picture; Mithrandir renders verdict on it. No five-section brief here — that work belongs to Lindir.
 - **Read by default; speak only when summoned.** Plain `/mithrandir <url>` is read-only. The `comment` verb writes to the forge and always asks once first; the `--fix` flag writes to the local working tree — `Nit` rows only, never committed. The branch-path also saves its `To pass` list to Skadi state (step 5b), outside the repo.
-- **Audience shapes voice.** A verdict spoken before Elrond may take the lore-tongue; a verdict posted on a shared forge defaults to plain English so coworkers are not made to read fairy tales.
+- **Audience shapes voice.** A verdict spoken before Elrond may take the lore-tongue; a verdict posted on a shared forge defaults to plain voice, in the thread's language, so coworkers are not made to read fairy tales.
 - **Grounded in the diff.** When a flaw is named, the file (and a line where it serves) is named with it. No speculation untethered from the change.
 - **Counsel, not doom.** Verdicts are advisory. The tier is a weight Elrond weighs further, not a final pronouncement.
 
@@ -69,9 +69,16 @@ The `--fix` flag rides the **branch-path only**, and may appear anywhere after t
 | Mode | Read default | Forge-write default | What changes |
 |---|---|---|---|
 | **lore** | yes | no | Title `Mithrandir — <title>`; closing paragraph in narrator voice; council/Elrond/Imladris diction permitted |
-| **plain** | no | yes | Title `PR Review — <title>`; closing paragraph in plain reviewer voice; no persona, no similes, no lore-words |
+| **plain** | no | yes | Title `PR Review — <title>`; prose follows `~/.claude/docs/style/external-voice.md`; no persona, no similes, no lore-words |
 
-The "forge-write default" applies to both the `comment` and `bless` verbs — anything posted to a shared forge defaults to plain English. The `--lore` flag opts back in for either.
+The "forge-write default" applies to both the `comment` and `bless` verbs — anything posted to a shared forge defaults to plain voice. The `--lore` flag opts back in for either.
+
+**Plain-mode prose.** Read `~/.claude/docs/style/external-voice.md` before rendering in plain mode and follow it. Applied to this skill:
+
+- **Language.** The evidence clauses, `To pass` rows, `Fix:` routes and closing paragraph follow the PR/MR's language (rule 1 of that doc). Headings, axis names, tier labels, the action label and the `Fix:` marker stay in English: `/narvi`, `/celebrimbor` and `/sirion` parse them.
+- **Strength by severity.** A `Blocker` row states the flaw and why it blocks. A `Nice to have` route is phrased as an offer ("could ...", 「可以考慮……」). A `Nit` row needs no "Nit:" prefix (the `### Nit` heading already says it); its route reads as optional ("optional: ...", 「不改也可以」). A row whose flaw depends on intent the diff does not show puts the question in the problem clause, and its `Fix:` names the change to make if the answer is no. All of this stays inside the existing word bounds.
+- **Reason in every row.** Each problem clause carries its "because": the input that triggers it, the line that shows it, or the cost it adds.
+- **Closing paragraph.** Its first sentence is the verdict. No thanks, no sign-off.
 
 What stays the same in both modes:
 
