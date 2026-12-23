@@ -77,15 +77,24 @@ reads: review, search, research over the tree. A second Claude account serves
 here, its config root taken from the machine's `~/.skadi/install/roots.tsv`:
 
 ```
-readonly=CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude -p --safe-mode --strict-mcp-config --no-session-persistence --tools "Read,Grep,Glob" --model {model}
+readonly=CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude -p --setting-sources "" --settings "$HOME/.skadi/profiles/work/settings.overlay.json" --strict-mcp-config --no-session-persistence --tools "Read,Grep,Glob" --model {model}
 ```
 
 Its `{model}` takes the roster's Claude column. Keep every flag, with `-p`
 first, where `/este` looks for it: `--tools` leaves no way to write, and
-`--safe-mode` keeps out the hooks and MCP servers that could write elsewhere or
-drain this repo's handoff channel. The worker so
-started has no shell and loads no `CLAUDE.md`, so put the diff and the rules to
-weigh it by in the brief. Work that writes goes to line 1.
+`--setting-sources ""` keeps out the user and project settings, whose hooks
+could write elsewhere or drain this repo's handoff channel.
+`--strict-mcp-config` keeps out the MCP servers. The worker so started has no
+shell and loads no `CLAUDE.md`, so put the diff and the rules to weigh it by in
+the brief. Work that writes goes to line 1.
+
+`--settings` hands back the one part of the settings the account's owner needs:
+the profile's `settings.overlay.json` (README), here its usage telemetry. The
+overlay's hooks run in the worker too, so keep out of it any hook that writes to
+the tree or reads a handoff channel. Leave the flag out where the profile has no
+overlay. Do not use `--safe-mode` in place of these two flags: measured on
+Claude Code 2.1.357, it still sends the token counts but skips
+`otelHeadersHelper`, so they go out with no credential.
 
 A `scope=work` line, added by hand, holds the whole file to the folders beneath
 the machine's declared work root (`hooks/work-root.sh`): `show` prints the
