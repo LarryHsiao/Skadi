@@ -31,12 +31,14 @@ READING_TYPES = frozenset(("Explore", "Plan"))
 # The roster's Claude column in docs/workflow/delegation.md; any other model,
 # or none named, is asked for as the default tier.
 TIER_OF_MODEL = {"haiku": "mechanical", "opus": "strong", "fable": "strong"}
+ASK = "~/.claude/hooks/subagent-runner.sh"
 REASON = (
     "Blocked: {name} is set up for this folder and has quota to spare ({why}), and "
-    "it goes before a built-in subagent. Pipe the same brief, on stdin, to:\n"
+    "it goes before a built-in subagent. Pipe the same brief, on stdin, to this "
+    "command, or to the one it prints when it is `pick`:\n"
     "{command}\n"
     "That is the choice for {kind} work at the {tier} tier; for another, run "
-    "`~/.claude/hooks/subagent-runner.sh pick read|write <tier>`. If the job needs "
+    "`{ask} pick read|write <tier>`. If the job needs "
     "this conversation or Claude-only tooling, or pick answers runner=builtin, add a "
     "line `runner-exempt: <reason>` to the brief and start the agent again."
 )
@@ -56,7 +58,10 @@ def refusal(call, folder):
     tool, why = subagent_runner.pick(job, folder)
     if not tool:
         return None
-    return REASON.format(name=tool.name, why=why, command=tool.command_for(job.tier),
+    command = tool.command_for(job.tier)
+    if tool.quota == subagent_runner.COUNTED_QUOTA:  # only pick writes the job down
+        command = "%s pick %s %s" % (ASK, job.kind, job.tier)
+    return REASON.format(name=tool.name, why=why, command=command, ask=ASK,
                          kind=job.kind, tier=job.tier)
 
 
