@@ -257,6 +257,10 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/pipefail-guard.py"
+          },
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/company-account-guard.py"
           }
         ]
       },

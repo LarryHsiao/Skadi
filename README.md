@@ -225,7 +225,10 @@ A `readonly=` line adds a second command for review and search, a work
 `claude -p` say; the form is in `docs/workflow/delegation.md`.
 To lend a personal profile a company account for work only, add the line
 `scope=work`: `show` then prints `none` outside the declared work root (below).
-It steers a session that asks; it does not block one that types the CLI itself.
+`hooks/company-account-guard.py` denies a session under such a profile that
+types `codex exec` or the work Claude itself from elsewhere. It reads the
+command's text, so a call inside a script gets by, and it never touches what
+you type in a terminal.
 
 **`~/.skadi/work-root.md`** names the folder this machine's work projects live
 beneath, one absolute path. Declare it once per machine with

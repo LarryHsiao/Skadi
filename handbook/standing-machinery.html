@@ -239,8 +239,11 @@ graph TD
           names, to the machine's declared work root
           (<code>hooks/work-root.sh</code>). Outside it, or while no root is
           declared, <code>show</code> answers <code>none</code>. So a personal
-          profile may borrow a company account for work only. It steers a
-          session that asks; it does not block one that types the CLI itself.
+          profile may borrow a company account for work only. A session
+          that types the CLI itself from elsewhere is denied by
+          <code>company-account-guard.py</code>, which reads the command's text
+          and so misses a call inside a script. What you type in a terminal is
+          never touched.
         </p>
 
         <h2>IV. Profiles and <code>roots.tsv</code></h2>
@@ -325,7 +328,9 @@ graph TD
           檔案裡加上一行 <code>scope=work</code>，不論寫的是哪個 CLI，都只在這台機器宣告的
           work root（<code>hooks/work-root.sh</code>）底下有效。在範圍之外，或還沒宣告
           work root 時，<code>show</code> 一律回答 <code>none</code>。這樣 personal
-          profile 就能只在工作時借用公司帳號。它只引導會先詢問的 session，擋不住直接輸入 CLI 的。
+          profile 就能只在工作時借用公司帳號。session
+          若在其他地方直接輸入 CLI，會被 <code>company-account-guard.py</code>
+          擋下；它只看指令文字，包在 script 裡的呼叫抓不到。你自己在 terminal 輸入的指令不受影響。
         </p>
 
         <h2>IV. Profile 與 <code>roots.tsv</code></h2>
