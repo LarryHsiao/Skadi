@@ -221,14 +221,19 @@ only for work. `install.sh` never writes it — it prints a hint per unset
 profile — and the first session there that wants a subagent asks once.
 `SKADI_PROFILE=<profile> hooks/subagent-runner.sh init` seeds it from a
 runner found on `PATH`, `init --none` records the refusal, `show` prints it.
+To lend a personal profile a company account for work only, add the line
+`scope=work`: `show` then prints `none` outside the declared work root (below).
+It steers a session that asks; it does not block one that types the CLI itself.
 
 **`~/.skadi/work-root.md`** names the folder this machine's work projects live
 beneath, one absolute path. Declare it once per machine with
-`hooks/work-root.sh set <path>`, which refuses a folder that does not exist;
-`show` prints it, or `unset`. `install.sh` never writes it and prints a hint
-while it is undeclared. The worklog reminder takes its default category from
-it, falling back to `~/work`. It replaces `~/.skadi/worklog-work-root.md`,
-which is no longer read: a machine that had one declares again.
+`hooks/work-root.sh set <path>`, which refuses a folder that does not exist or
+one that holds your whole home folder; `show` prints it, or `unset`.
+`install.sh` never writes it and prints a hint while it is undeclared. The
+worklog reminder takes its default category from it, falling back to `~/work`;
+a `scope=work` runner has no fallback. It replaces
+`~/.skadi/worklog-work-root.md`, which is no longer read: a machine that had
+one declares again.
 
 **`~/.skadi/profiles/<profile>/settings.overlay.json`** holds settings that
 belong to one profile on one machine — a work telemetry endpoint and its hooks,

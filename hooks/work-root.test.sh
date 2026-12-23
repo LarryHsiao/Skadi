@@ -56,6 +56,22 @@ check "an exported CDPATH does not redirect a relative path" "$expected_absolute
 printf '%s\r\n' "$expected_absolute" > "$FILE"
 check "a hand-edited CRLF file reads clean" "$expected_absolute" "$(run show)"
 
+for broad in / "$TEST_HOME" "$TMP"; do
+  check "set refuses a folder holding the whole home [$broad]" "$expected_refused" "$(status_of run set "$broad")"
+done
+ln -s "$TEST_HOME" "$TMP/home-link"
+check "set refuses the home folder behind a symlink" "$expected_refused" "$(status_of run set "$TMP/home-link")"
+mkdir -p "$TEST_HOME/work"
+expected_beneath_home="$(cd "$TEST_HOME/work" && pwd)"
+run set "$TEST_HOME/work" >/dev/null
+check "set accepts a folder beneath home" "$expected_beneath_home" "$(run show)"
+
+# A hand-edited declaration is held to the same limits as `set`.
+for bad in . .. work / "$TEST_HOME" "$TMP" "$TMP/home-link"; do
+  printf '%s\n' "$bad" > "$FILE"
+  check "a hand-written root [$bad] reads as unset" "$expected_unset" "$(cd "$TEST_HOME" && run show 2>/dev/null)"
+done
+
 printf '\n' > "$FILE"
 check "a blank file reads as unset" "$expected_unset" "$(run show)"
 

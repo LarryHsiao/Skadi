@@ -72,6 +72,12 @@ finds `codex` on PATH; another runner is written by hand in the same shape.
 Agent tool regardless when the task needs the conversation's live context or
 Claude-only tooling (an `isolation: "worktree"` spawn, a `fork`).
 
+A `scope=work` line, added by hand, holds the whole file to the folders beneath
+the machine's declared work root (`hooks/work-root.sh`): `show` prints the
+runner there and `none` everywhere else, or while no root is declared. It is
+for a personal profile lent a company account. The answer belongs to the folder
+`show` ran in, so run it, and the runner, from the folder the work is in.
+
 ## The dispatch triad — every delegation prompt carries all three
 
 1. **Goal and why.** What to produce and why it matters — the subagent has not

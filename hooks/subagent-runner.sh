@@ -6,10 +6,16 @@
 # a work profile may run on Codex while the personal one keeps to the Agent
 # tool. Absent means never asked, `none` means asked and declined.
 #
-#   show          print the file, or `unset` when it does not exist
+#   show          print the file, or `unset` when it does not exist, or `none`
+#                 when it is scoped and this folder lies outside the scope
 #   init          seed the file from a runner found on PATH; write nothing
 #                 (and say so) when none is found; never overwrite
 #   init --none   record that this profile has no runner, so no session asks
+#
+# A `scope=work` line holds the whole file, whichever CLI it names, to the
+# folders beneath the machine's declared work root (work-root.sh) — for a
+# personal profile lent a company account, whose own projects must not reach it.
+# Every doubt reads as outside: an undeclared or missing root, an unknown scope.
 #
 # Known runners live in write_runner. Adding one is one case line: the
 # command template (prompt on stdin, `{model}` for the slug) and the tier
@@ -43,8 +49,38 @@ detect_runner() {
   if command -v codex >/dev/null 2>&1; then echo codex; fi
 }
 
+# Both sides are resolved physically, so a symlink or `..` cannot lead out.
+beneath_work_root() {
+  local declared root here
+  declared="$(bash "$(dirname "$0")/work-root.sh" show)" || return 1
+  [ "$declared" != "unset" ] || return 1
+  root="$(CDPATH='' cd -P -- "$declared" 2>/dev/null && pwd -P)" || return 1
+  here="$(pwd -P)" || return 1
+  case "$here" in
+    "$root"|"$root"/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 show() {
-  if [ -f "$FILE" ]; then cat "$FILE"; else echo unset; fi
+  if [ ! -f "$FILE" ]; then
+    echo unset
+    return
+  fi
+  local text scope
+  if ! text="$(tr -d '\r' < "$FILE")"; then
+    echo none
+    return
+  fi
+  # Any mention counts, so a line written oddly closes the runner, not opens it.
+  scope="$(grep -i 'scope' <<< "$text" || true)"
+  if [ -z "$scope" ]; then
+    cat "$FILE"
+  elif [ "$scope" = "scope=work" ] && beneath_work_root; then
+    grep -v '^scope=work$' <<< "$text"
+  else
+    echo none
+  fi
 }
 
 init() {

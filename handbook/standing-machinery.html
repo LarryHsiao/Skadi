@@ -229,6 +229,14 @@ graph TD
           choice about that profile and that machine, not a fact the config
           can know on its own.
         </p>
+        <p>
+          A <code>scope=work</code> line holds the file, whichever CLI it
+          names, to the machine's declared work root
+          (<code>hooks/work-root.sh</code>). Outside it, or while no root is
+          declared, <code>show</code> answers <code>none</code>. So a personal
+          profile may borrow a company account for work only. It steers a
+          session that asks; it does not block one that types the CLI itself.
+        </p>
 
         <h2>IV. Profiles and <code>roots.tsv</code></h2>
         <p>
@@ -303,6 +311,12 @@ graph TD
           這個檔案不存在，代表從沒被問過；內容寫死是 <code>none</code>，代表問過但被拒絕了。<code>install.sh</code> 本身從不寫這個檔案——只會替還沒設定的 profile 印出提示——因為某個 profile
           該用哪個 runner、背後是否還有餘裕的額度，是關於那個 profile
           與那台機器的選擇，不是設定檔自己能知道的事實。
+        </p>
+        <p>
+          檔案裡加上一行 <code>scope=work</code>，不論寫的是哪個 CLI，都只在這台機器宣告的
+          work root（<code>hooks/work-root.sh</code>）底下有效。在範圍之外，或還沒宣告
+          work root 時，<code>show</code> 一律回答 <code>none</code>。這樣 personal
+          profile 就能只在工作時借用公司帳號。它只引導會先詢問的 session，擋不住直接輸入 CLI 的。
         </p>
 
         <h2>IV. Profile 與 <code>roots.tsv</code></h2>
