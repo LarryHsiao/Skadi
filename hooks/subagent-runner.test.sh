@@ -186,6 +186,60 @@ printf 'not json' > "$STATE"
 check "a broken record holds nothing back" "$expected_first" "$(picked "$ROOT" read default)"
 rm "$STATE"
 
+# ── quota = count: pick itself keeps the tally ──
+TALLY="${FILE%.md}.count.jsonl"
+write_counted() {
+  write_order
+  sed -i.bak '/^\[lent-account\]/a\
+quota    = count\
+estimate = default 30' "$FILE"
+  { sed -n '/^\[lent-account\]/,$p' "$FILE"; echo; sed '/^\[lent-account\]/,$d' "$FILE"; } > "$FILE.new"
+  mv "$FILE.new" "$FILE"
+}
+write_counted
+used 3 1
+check "a read goes to the counted tool listed first" "lent-account" "$(picked "$ROOT" read default)"
+check "a write goes past it" "$expected_first" "$(picked "$ROOT" write default)"
+check "only its own pick was tallied" "1" "$(wc -l < "$TALLY" | tr -d ' ')"
+check "asking what may run here is not tallied" "1" "$(run_in "$ROOT" show >/dev/null; wc -l < "$TALLY" | tr -d ' ')"
+expected_because="5h by count 30% + 30% within the 80% limit"
+check "the answer carries the tally" "$expected_because" \
+  "$(run_in "$ROOT" pick read default | sed -n 's/^because=//p')"
+check "past the limit the next tool is chosen" "$expected_first" "$(picked "$ROOT" read default)"
+check "and that answer adds nothing" "2" "$(wc -l < "$TALLY" | tr -d ' ')"
+tally() { printf '{"tool": "%s", "at": %s, "share": %s}\n' "$1" "$2" "$3"; }
+NOW=$(date +%s)
+{ tally lent-account $((NOW - 18060)) 60; tally first-hand "$NOW" 60; } > "$TALLY"
+check "a pick older than five hours, or another tool's, does not count" "lent-account" "$(picked "$ROOT" read default)"
+tally lent-account $((NOW - 17900)) 60 > "$TALLY"
+check "one just inside five hours does" "$expected_first" "$(picked "$ROOT" read default)"
+rm "$TALLY"
+check "several at once are weighed together" "$expected_first" "$(picked "$ROOT" read default --count 3)"
+run_in "$ROOT" pick read default --count 2 > /dev/null
+check "and tallied together" "60.0" "$(python3 -c 'import json, sys; print(json.loads(open(sys.argv[1]).read())["share"])' "$TALLY")"
+{ tally lent-account "$NOW" 60; echo; } > "$TALLY"
+check "a blank line is no fault" "$expected_first" "$(picked "$ROOT" read default)"
+for broken in 'not json' '[]' '{"tool": "lent-account"}' '{"tool": "lent-account", "at": "x", "share": 1}' '{"tool": "lent-account", "at": NaN, "share": 1}' "{\"tool\": \"lent-account\", \"at\": $NOW, \"share\": NaN}" \
+  "$(tally lent-account "$NOW" -500)" "$(tally lent-account "1$(printf '0%.0s' {1..400})" 1)"; do
+  printf '%s\n' "$broken" > "$TALLY"
+  check "a tally it cannot read [$broken] allows a small read only" "$expected_first|lent-account" \
+    "$(picked "$ROOT" read default)|$(picked "$ROOT" read default --small)"
+done
+check "and says so even when another tool takes the job" "1" \
+  "$(cd "$ROOT" && run pick read default 2>&1 >/dev/null | grep -c 'count.jsonl cannot be read')"
+used 90 1
+check "and names the file to mend" "1" "$(passed_over "$ROOT" read default | grep -c 'count.jsonl cannot be read')"
+used 3 1
+rm "$TALLY"
+mkdir "$TALLY"
+expected_uncounted="1"
+check "a pick that cannot be written down says so" "$expected_uncounted" \
+  "$(cd "$ROOT" && run pick read default --small 2>&1 >/dev/null | grep -c 'was not counted')"
+rmdir "$TALLY"
+run exhausted lent-account --until "$LATER" >/dev/null
+check "a counted tool reported exhausted still rests" "$expected_first" "$(picked "$ROOT" read default)"
+rm "$STATE"
+
 # ── a file it cannot take at its word is no tool at all ──
 void() { # desc — FILE is already written
   check "void: $1" "$expected_builtin|$expected_none" \

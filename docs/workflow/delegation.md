@@ -67,7 +67,8 @@ because=5h 3% + 5%, week 1% + 5% within the 80% limit
 ```
 
 - First word: `read` for review, search and research; `write` for work that
-  edits files. Second: the tier from the roster above.
+  edits files or must run commands, tests included, since a `read` tool may have
+  no shell. Second: the tier from the roster above.
 - `--count N` when N such jobs will run at once. `--small` for one short
   read-only job: a few files, one question.
 - Pipe the brief to `command` on stdin. The triad, the report contract and the
@@ -87,6 +88,15 @@ folder, may have changed.
 section per tool, used top to bottom, named freely:
 
 ```
+[company-claude]
+command  = CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude -p --setting-sources "" --settings "$HOME/.skadi/profiles/work/settings.overlay.json" --strict-mcp-config --no-session-persistence --tools "Read,Grep,Glob" --model {model}
+use      = read
+folders  = ~/work
+quota    = count
+limit    = read 80
+estimate = mechanical 2, default 8, strong 16
+models   = mechanical:haiku, default:sonnet, strong:opus
+
 [codex]
 command  = codex exec --sandbox workspace-write -m {model} -
 use      = read, write
@@ -95,12 +105,6 @@ quota    = codex
 limit    = read 80, write 60
 estimate = mechanical 2, default 5, strong 8
 models   = mechanical:gpt-5.6-luna, default:gpt-5.6-terra, strong:gpt-5.6-sol
-
-[company-claude]
-command  = CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude -p --setting-sources "" --settings "$HOME/.skadi/profiles/work/settings.overlay.json" --strict-mcp-config --no-session-persistence --tools "Read,Grep,Glob" --model {model}
-use      = read
-folders  = ~/work
-models   = mechanical:haiku, default:sonnet, strong:opus
 ```
 
 | Key | Meaning |
@@ -108,7 +112,7 @@ models   = mechanical:haiku, default:sonnet, strong:opus
 | `command` | The CLI, prompt on stdin, `{model}` replaced by the tier's model. It starts with the tool itself, or variables and then the tool; a shell, interpreter or launcher such as `npx` in front is refused. |
 | `use` | `read`, `write`, or both. |
 | `folders` | Where it may run, `~` or absolute, commas between. **Leave it out only for a tool that may see every project.** |
-| `quota` | `codex` reads the 5-hour and weekly use from Codex's own session logs; `command` must then start with `codex`, with nothing before it but variables. Left out, the quota cannot be read. |
+| `quota` | `codex` reads the 5-hour and weekly use from Codex's own session logs; `command` must then start with `codex`, with nothing before it but variables. `count` is for a tool that does not report what is left: `pick` writes down each job it sends there, and the estimates of the last five hours are its use. Left out, the quota cannot be read. |
 | `limit` | The highest use, in percent, a job may reach. Default `read 80, write 60`: a writer cut off midway costs more than a reader. |
 | `estimate` | What one job of a tier may burn of the 5-hour quota, in percent. The same figure is added to the weekly use, which overstates it. |
 | `models` | The model for each tier. A tier left out is never sent to this tool. |
@@ -119,16 +123,25 @@ models   = mechanical:haiku, default:sonnet, strong:opus
   `command`, and tells Codex and Claude accounts apart by `CODEX_HOME` and
   `CLAUDE_CONFIG_DIR`. While any Codex tool is held, a Codex account the file
   does not list is held too.
+- A count sees only what `pick` sent. Run `pick` once per dispatch, and use its
+  answer: a pick not used is still counted, and a command typed again without
+  `pick` is not. The account owner's own sessions, and the weekly limit, are not
+  counted either; when the tool reports its limit, `exhausted` covers both.
+- The tally is `subagent-runner.count.jsonl` beside the order file. Should a
+  line of it be unreadable, the tool takes only small reads until the file is
+  mended or removed. The count goes by the section's name, so renaming a tool
+  starts it at zero.
 - `none` alone means this profile has no outside tool. No file means nobody
   asked yet.
 - A file with an unknown key, a stray line or the older format is ignored whole,
   with the reason printed: a mistyped `folders` must not open a company account
   to every project. Until it is mended, `company-account-guard.py` denies Codex
   and every Claude account but the session's own.
-- The estimates above are the highest seen for `default` and `strong` over 187
-  `codex exec` runs on a team plan (2026-12); `mechanical` had 3 runs and is a
-  guess. The two limits are starting values, not measurements. Another plan
-  needs its own figures.
+- The `[codex]` estimates are the highest seen for `default` and `strong` over
+  187 `codex exec` runs on a team plan (2026-12); `mechanical` had 3 runs and is
+  a guess. Those for `[company-claude]` are not measured at all: they allow about
+  ten `default` jobs in five hours. The two limits are starting values, not
+  measurements. Another plan needs its own figures.
 
 ### When quota runs out
 

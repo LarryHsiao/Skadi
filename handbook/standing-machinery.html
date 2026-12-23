@@ -226,8 +226,10 @@ graph TD
           tool that may work in this folder and has quota to spare, or with
           the built-in subagent and the reason each tool was passed over.
           Codex's use is read from its own session logs, for the 5-hour and
-          the weekly window. A tool whose quota cannot be read takes only
-          small read-only jobs. When a session starts a built-in subagent
+          the weekly window. For a tool that does not report its quota,
+          <code>pick</code> may keep its own count of what it sent there in
+          the last five hours. A tool with neither takes only small read-only
+          jobs. When a session starts a built-in subagent
           without asking, <code>runner-first-guard.py</code> denies it and
           names the command to run; a brief that states why it must stay
           built-in passes.
@@ -319,7 +321,7 @@ graph TD
         </p>
         <p>
           派工前，session 會執行 <code>subagent-runner.sh pick</code>。它回答第一個能在這個資料夾使用、而且額度足夠的工具；都不行時回答用內建 subagent，並列出每個工具沒被選上的原因。Codex
-          的用量讀自它自己的 session 紀錄，5 小時與每週額度都算。讀不到額度的工具只接小型的唯讀工作。
+          的用量讀自它自己的 session 紀錄，5 小時與每週額度都算。工具不回報額度時，可以改由 <code>pick</code> 自己累計最近 5 小時派了多少；兩者都沒有的，只接小型的唯讀工作。
           session 若沒問就直接開內建 subagent，<code>runner-first-guard.py</code>
           會擋下並寫出該用的指令；派工內容寫明必須用內建的理由，就會放行。
         </p>

@@ -13,8 +13,10 @@ The order is written by hand in ~/.skadi/profiles/<profile>/subagent-runner.md
     estimate = mechanical 2, default 5, strong 8
     models   = mechanical:gpt-5.6-luna, default:gpt-5.6-terra, strong:gpt-5.6-sol
 
-`command`, `use` and `models` are required. No `folders` means any folder. No
-`quota` means it cannot be read, and `estimate` is the share of the 5-hour
+`command`, `use` and `models` are required. No `folders` means any folder.
+`quota = count` is for a tool that does not say what is left: every pick of it
+is written down with its estimate, and those of the last five hours are its use.
+No `quota` means it cannot be read, and `estimate` is the share of the 5-hour
 quota, in percent, one job of that tier may burn; a tool lacking either gets one
 small read-only job at a time. `none` alone means this profile has no tool.
 
@@ -38,6 +40,7 @@ import argparse
 import configparser
 import glob
 import json
+import math
 import os
 import re
 import sys
@@ -51,11 +54,13 @@ UNSET = "unset"
 KINDS = ("read", "write")
 TIERS = ("mechanical", "default", "strong")
 CODEX_QUOTA = "codex"
+COUNTED_QUOTA = "count"
 UNKNOWN_QUOTA = "unknown"
+QUOTAS = (CODEX_QUOTA, COUNTED_QUOTA, UNKNOWN_QUOTA)
 REQUIRED_KEYS = ("command", "use", "models")
 KEYS = REQUIRED_KEYS + ("folders", "quota", "limit", "estimate")
 DEFAULT_LIMITS = {"read": 80.0, "write": 60.0}
-UNKNOWN_RESET_SECONDS = 5 * 60 * 60
+WINDOW_SECONDS = 5 * 60 * 60
 # Past the weekly window no reset can lie; a day more allows for a skewed clock.
 LONGEST_REST_SECONDS = 8 * 24 * 60 * 60
 NAME_RE = re.compile(r"[\w.-]+")
@@ -129,6 +134,10 @@ def resting_file():
     return profile_folder() / "subagent-runner.state.json"
 
 
+def tally_file():
+    return profile_folder() / "subagent-runner.count.jsonl"
+
+
 def tools():
     """The profile's tools in order: empty when it declined, None when it was
     never asked. Raises Malformed."""
@@ -186,8 +195,8 @@ def check_shape(name, fields):
     if not set(listed(fields["use"])) or set(listed(fields["use"])) - set(KINDS):
         raise ValueError("use takes read, write or both")
     quota = fields.get("quota", UNKNOWN_QUOTA)
-    if quota not in (CODEX_QUOTA, UNKNOWN_QUOTA):
-        raise ValueError("quota takes %s or %s" % (CODEX_QUOTA, UNKNOWN_QUOTA))
+    if quota not in QUOTAS:
+        raise ValueError("quota takes one of %s" % ", ".join(QUOTAS))
     tool_word = re.sub(ASSIGNMENTS, "", fields["command"] + " ", count=1).strip()
     if not tool_word or WRAPPED_RE.match(fields["command"]):
         raise ValueError("command must start with the tool itself, or variables and then the tool")
@@ -281,12 +290,45 @@ def codex_usage(command, now):
     return used
 
 
+def tallied_usage(name, now):
+    """{window: percent used} by this file's own count. A line that cannot be
+    read raises: a tally with a hole in it would show quota to spare."""
+    try:
+        lines = tally_file().read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        lines = []
+    used = 0.0
+    for entry in map(json.loads, filter(str.strip, lines)):
+        at, share = float(entry["at"]), float(entry["share"])
+        if not math.isfinite(at + share) or share < 0:
+            raise ValueError("neither a time nor a share")
+        if entry["tool"] == name and at > now - WINDOW_SECONDS:
+            used += share
+    return {"5h by count": used}
+
+
+def tally(tool, job, now):
+    """Write down a job this tool was chosen for, as one appended line, so two
+    sessions picking at once both count."""
+    entry = {"tool": tool.name, "at": int(now), "share": tool.estimates.get(job.tier, 0.0) * job.count}
+    try:
+        with open(tally_file(), "a", encoding="utf-8") as log:
+            log.write(json.dumps(entry) + "\n")
+    except OSError as exc:
+        print("subagent-runner: this job was not counted: %s" % exc, file=sys.stderr)
+
+
 def usage(tool, now):
-    if tool.quota != CODEX_QUOTA:
+    if tool.quota == UNKNOWN_QUOTA:
         return {}
     try:
+        if tool.quota == COUNTED_QUOTA:
+            return tallied_usage(tool.name, now)
         return codex_usage(tool.command, now)
-    except (OSError, KeyError, TypeError, ValueError):  # the log format has no promise
+    except (OSError, KeyError, TypeError, ValueError, OverflowError):
+        if tool.quota == COUNTED_QUOTA:  # Codex's log format has no promise; this one is ours
+            print("subagent-runner: %s cannot be read, so %s takes only small reads"
+                  % (tally_file(), tool.name), file=sys.stderr)
         return {}
 
 
@@ -331,7 +373,10 @@ def objection(tool, job, folder, now):
     used = usage(tool, now)
     estimate = tool.estimates.get(job.tier)
     if (not used or estimate is None) and not (job.small and job.kind == "read" and job.count == 1):
-        unknown = "quota cannot be read" if not used else "no estimate for the %s tier" % job.tier
+        unreadable = "quota cannot be read"
+        if tool.quota == COUNTED_QUOTA:
+            unreadable = "%s cannot be read" % tally_file()
+        unknown = unreadable if not used else "no estimate for the %s tier" % job.tier
         return "%s, so it takes one small read-only job at a time" % unknown, None
     share = (estimate or 0) * job.count
     limit = tool.limits[job.kind]
@@ -384,6 +429,8 @@ def show_pick(args):
         say_malformed(exc)
         tool, why = None, ["every tool: %s is ignored: %s" % (order_file(), exc)]
     if tool:
+        if tool.quota == COUNTED_QUOTA:
+            tally(tool, job, time.time())
         print("runner=%s\ncommand=%s\nbecause=%s" % (tool.name, tool.command_for(job.tier), why))
         return
     print("runner=%s" % BUILTIN)
@@ -395,7 +442,7 @@ def rest(args):
     if args.name not in [tool.name for tool in tools() or []]:
         sys.exit("subagent-runner: no tool named %s in %s" % (args.name, order_file()))
     now = time.time()
-    until = now + UNKNOWN_RESET_SECONDS if args.until is None else args.until
+    until = now + WINDOW_SECONDS if args.until is None else args.until
     if not is_reset(until, now):
         sys.exit("subagent-runner: --until takes a time in epoch seconds, within the next 8 days")
     held = {**resting(now), args.name: until}

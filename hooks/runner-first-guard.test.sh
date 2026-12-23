@@ -75,6 +75,13 @@ check "outside the tool's folders the built-in passes" "allow" "$(answer "$HOBBY
 used 70
 check "past the write limit it passes" "allow" "$(answer "$JOB" "$GENERAL")"
 check "a reading agent is still sent out" "$DENY_DEFAULT" "$(answer "$JOB" '{"subagent_type":"Explore","prompt":"x"}')"
+used 3
+cp "$ORDER" "$TMP/order"
+sed -i.bak 's/^quota .*/quota = count/' "$ORDER"
+check "for a counted tool it names pick, which keeps the tally" \
+  "deny ~/.claude/hooks/subagent-runner.sh pick read default" "$(answer "$JOB" '{"subagent_type":"Explore","prompt":"x"}')"
+check "and tallies nothing itself" "none" "$(ls "${ORDER%.md}.count.jsonl" 2>/dev/null || echo none)"
+mv "$TMP/order" "$ORDER"
 rm "$LOGS/run.jsonl"
 check "with no quota reading it passes" "allow" "$(answer "$JOB" "$GENERAL")"
 
