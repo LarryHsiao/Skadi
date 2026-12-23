@@ -34,6 +34,29 @@ lines_removed=${lines_removed:-0}
 changed_count=$(git -C "$cwd" status --porcelain 2>/dev/null | grep -cE '^\?\?|^.[MDRC]' )
 unpushed_count=$(git -C "$cwd" rev-list --count '@{upstream}..HEAD' 2>/dev/null || echo 0)
 
+# ── Orthanc's status bar ─────────────────────────────────────────────────────
+# An Orthanc with a status bar names a directory in ORTHANC_STATUS_DIR and shows
+# there, once per window, what every session would otherwise repeat: servers,
+# quota, weather. Inside it those facts go to JSON files (format: that repo's
+# docs/status-files.md) and their rows are not printed. An editor or tmux started
+# from a pane inherits the variable but names itself in TERM_PROGRAM; there, and
+# when the directory cannot be made or written, status_dir stays empty and every row prints.
+status_dir=""
+if [ -n "${ORTHANC_STATUS_DIR:-}" ] && [ -z "${TERM_PROGRAM:-}" ] &&
+    mkdir -p "$ORTHANC_STATUS_DIR" 2>/dev/null && [ -w "$ORTHANC_STATUS_DIR" ]; then
+    status_dir="$ORTHANC_STATUS_DIR"
+fi
+
+# publish name — moves stdin into the status directory whole, so a reader never
+# meets half a file. Empty input means the facts are unknown: the old file stays.
+publish() {
+    local partial="$status_dir/$1.$$.tmp"
+    if cat > "$partial" 2>/dev/null && [ -s "$partial" ]; then
+        mv -f "$partial" "$status_dir/$1" 2>/dev/null
+    fi
+    rm -f "$partial"
+}
+
 # ANSI color codes: colored background
 BLUE=$'\033[44;97m'      # blue bg, white text
 GREEN=$'\033[42;30m'     # green bg, black text
@@ -209,6 +232,9 @@ colorize_wind() {
     echo "${str/${wind_match}/${color}${wind_match}${RESET}}"
 }
 
+# The status bar does not strip colour codes, so it gets the text as it is here.
+weather_plain=$(echo "$weather" | sed 's/+\([0-9]\)/\1/')
+
 # Apply temperature and wind color after resolving weather (not cached, to keep cache clean)
 weather=$(colorize_temp "$weather")
 weather=$(colorize_wind "$weather")
@@ -286,6 +312,38 @@ account_badge() {
     printf "%s\t%s" "$glyph" "$label"
 }
 
+# publish_quota — writes this login's quota file. The name carries the
+# organization beside the account, since one account may belong to several and
+# each has its own limits. A window without a figure is left out, and with none
+# at all jq prints nothing, so a session's first render erases no good numbers.
+publish_quota() {
+    local config_dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+    local account_id glyph label
+    account_id=$(jq -r '.oauthAccount | [.accountUuid, .organizationUuid] | map(strings) | join("-")' \
+        "$config_dir/.claude.json" 2>/dev/null | tr -cd 'A-Za-z0-9-')
+    [ -n "$account_id" ] || account_id=$(basename "$config_dir" | tr -cd 'A-Za-z0-9-')
+    IFS=$'\t' read -r glyph label <<< "$(account_badge | tr -d '\r')"
+
+    echo "$input" | jq --arg account "$label" --arg mark "$glyph" '
+        def epoch:
+            if type == "number" then floor
+            elif type != "string" then null
+            elif test("^[0-9]+$") then tonumber
+            else sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | (try fromdateiso8601 catch null)
+            end;
+        def window:
+            (.used_percentage | tonumber?) as $used | (.resets_at | epoch) as $at
+            | {usedPercent: $used} + (if $at then {resetsAt: $at} else {} end);
+        ((.rate_limits.five_hour | window) // null) as $five
+        | ((.rate_limits.seven_day | window) // null) as $seven
+        | select($five or $seven)
+        | {account: $account, mark: $mark, updatedAt: (now | floor)}
+            + (if $five then {fiveHour: $five} else {} end)
+            + (if $seven then {sevenDay: $seven} else {} end)
+    ' 2>/dev/null | publish "quota-$account_id.json"
+}
+[ -n "$status_dir" ] && publish_quota
+
 # ── Registered servers ───────────────────────────────────────────────────────
 # Anything a script registered via hooks/window-register.sh — a Flutter
 # DevTools session, a blog preview, anything else — gets its own row at the
@@ -307,6 +365,12 @@ port_answers() {
     (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null
 }
 
+# share_server url label — queues one server for the status bar
+shared_servers=""
+share_server() {
+    shared_servers+="$1"$'\t'"$2"$'\n'
+}
+
 # A registered window names itself in a two-line file (url, label) under this
 # directory. A file whose server no longer answers is pruned on sight: the
 # registering script may have died without calling `unregister`, and a label
@@ -321,6 +385,7 @@ if [ -d "$WINDOWS_DIR" ]; then
         window_port=""
         [[ "$window_url" =~ :([0-9]+) ]] && window_port="${BASH_REMATCH[1]}"
         if [ -n "$window_port" ] && [ -n "$window_label" ] && port_answers "$window_port"; then
+            share_server "$window_url" "$window_label"
             [ -n "$registered_row" ] && registered_row+="  "
             registered_row+="${OSC_LINK}${window_url}${OSC_ST}${window_label}${OSC_LINK}${OSC_ST}"
         else
@@ -331,7 +396,7 @@ fi
 
 # Line 0: registered servers — printed only when at least one answers, ahead
 # of every other line below.
-[ -n "$registered_row" ] && printf "%s\n" "$registered_row"
+[ -z "$status_dir" ] && [ -n "$registered_row" ] && printf "%s\n" "$registered_row"
 
 # Line 1: project name + worktree name (if any) + branch
 project_name=$(basename "$cwd")
@@ -351,7 +416,9 @@ tags_label=$(ellipsize_end "$git_tags" 60)
 printf "📁 %s  %s🌿 %s\n" "$project_label" "$worktree_segment" "$branch_label"
 
 # Line 2: branch info
-printf "✏️ %s  %s  %s  %s\n" "$lines_str" "$changed_str" "$unpushed_str" "$grammar_str"
+grammar_segment="  $grammar_str"
+[ -n "$status_dir" ] && grammar_segment=""
+printf "✏️ %s  %s  %s%s\n" "$lines_str" "$changed_str" "$unpushed_str" "$grammar_segment"
 
 # Line 3: model + effort badge (when the model supports it) + login badge + context gauge
 IFS=$'\t' read -r account_emoji account_short <<< "$(account_badge)"
@@ -361,7 +428,7 @@ effort_segment=""
 printf "%s %s  %s%s %s  📊 %s\n" "$model_emoji" "$model_short" "$effort_segment" "$account_emoji" "$account_short" "$context_str"
 
 # Line 4: quota gauges (5h + 7d) — split off so the three bars don't overrun one line
-printf "⚡ %s  📅 %s\n" "$rate_5h_str" "$rate_7d_str"
+[ -z "$status_dir" ] && printf "⚡ %s  📅 %s\n" "$rate_5h_str" "$rate_7d_str"
 
 # John Wick quotes
 wick_quotes=(
@@ -750,6 +817,12 @@ add_window() {
     windows_row+="${OSC_LINK}${1}${OSC_ST}${2}${OSC_LINK}${OSC_ST}"
 }
 
+# add_shared_window url label — a window that is the same in every session: the
+# status bar's where there is one, this row's where there is not
+add_shared_window() {
+    if [ -n "$status_dir" ]; then share_server "$1" "$2"; else add_window "$1" "$2"; fi
+}
+
 # Henneth takes whatever port was free at its boot and records it; the board's
 # is fixed, so the URL never drifts (hooks/board.sh:212).
 henneth_port=""
@@ -774,8 +847,8 @@ port_answers "$BOARD_PORT" && board_answers=yes
 port_answers "$henneth_port" && henneth_answers=yes
 port_answers "$galadriel_port" && galadriel_answers=yes
 
-[ "$board_answers" = yes ] && add_window "http://localhost:$BOARD_PORT/" "📋 Board"
-[ "$henneth_answers" = yes ] && add_window "http://localhost:$henneth_port/" "🪟 Henneth"
+[ "$board_answers" = yes ] && add_shared_window "http://localhost:$BOARD_PORT/" "📋 Board"
+[ "$henneth_answers" = yes ] && add_shared_window "http://localhost:$henneth_port/" "🪟 Henneth"
 # The plan mirror is the one label tied to where this session stands: Galadriel
 # renders one folder per project (hooks/galadriel-server.py:44), so a repo it has
 # never rendered has no plan to open and draws no label. The repo's name is
@@ -788,13 +861,21 @@ port_answers "$galadriel_port" && galadriel_answers=yes
 # Henneth serves the cheatsheet but does not write it — that is /board's doing
 # (handbook/index.html:81), so a live Henneth does not vouch for it.
 [ "$henneth_answers" = yes ] && [ -f "$HENNETH_DIR/$SKILLS_CHEATSHEET" ] &&
-    add_window "http://localhost:$henneth_port/$SKILLS_CHEATSHEET" "📇 Skills"
+    add_shared_window "http://localhost:$henneth_port/$SKILLS_CHEATSHEET" "📇 Skills"
 
 # Line 5: standing windows — printed only when one of them answers
 [ -n "$windows_row" ] && printf "%s\n" "$windows_row"
 
+# Every server is known by now; an empty list is written too, so a server that
+# stopped leaves the bar.
+if [ -n "$status_dir" ]; then
+    printf "%s" "$shared_servers" |
+        jq -Rn '{servers: [inputs | split("\t") | {label: (.[1:] | join("\t")), url: .[0]}]}' 2>/dev/null |
+        publish servers.json
+fi
+
 # Line 6: divider
-printf "%s\n" "──────────────────────────────────────────────────"
+[ -z "$status_dir" ] && printf "%s\n" "──────────────────────────────────────────────────"
 
 # Sunrise/sunset + moon phase from wttr.in, refreshed once per day (they shift only daily)
 SUN_CACHE="/tmp/.claude_sun_cache"
@@ -846,6 +927,24 @@ if [ -n "$sunrise_time" ] && [ -n "$sunset_time" ]; then
         sun_label="$sunrise_time"
         sun_glyph="🌅"
     fi
+fi
+
+# publish_weather — writes the sky as plain text, dated by the weather cache: a
+# failed fetch falls back to an old cache, which must not pass for fresh.
+publish_weather() {
+    case "$weather_plain" in '' | "Weather N/A") return ;; esac   # empty: read mid-write
+    local text="$weather_plain" learnt
+    [ -n "$sun_label" ] && text+="  $sun_glyph $sun_label $moon_glyph"
+    learnt=$(file_mtime "$WEATHER_CACHE")
+    [ "$learnt" -gt 0 ] || learnt=$(date +%s)
+    jq -n --arg text "$text" --argjson at "$learnt" '{text: $text, updatedAt: $at}' 2>/dev/null |
+        publish weather.json
+}
+
+# The status bar takes the sky, and the quote below goes unprinted beside it.
+if [ -n "$status_dir" ]; then
+    publish_weather
+    exit 0
 fi
 
 # Line 7: weather + sun time & moon

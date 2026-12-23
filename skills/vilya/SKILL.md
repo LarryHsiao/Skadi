@@ -137,7 +137,8 @@ is wrong, but Vilya cannot help, so use a fixed settle and say so.
 ## The statusline row
 
 A server whose address can be learned becomes a clickable row on the
-statusline's standing-windows band. `--url` is authoritative, and once named
+statusline's standing-windows band — or, inside an Orthanc window with a
+status bar, an entry in that bar. `--url` is authoritative, and once named
 it is kept in meta for later starts; absent it, the first `http(s)://` the
 server printed in its own log is taken. Neither found
 draws no row, and `start` still succeeds — the row is an ornament on the hold,

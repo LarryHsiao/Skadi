@@ -100,7 +100,8 @@ asked:
   FAIL from a fresh reviewer, with two real flaws the suite could not see —
   see [*Verification*](docs/workflow/delegation.md#verification--the-author-never-grades-itself).
 - **The statusline** under every turn shows project, diff, model, quota,
-  standing windows, and sky. Codex uses its native `/statusline` picker
+  standing windows, and sky; inside an Orthanc window with a status bar, the
+  last three move to that bar. Codex uses its native `/statusline` picker
   instead.
 
 The turn-by-turn ritual is chapter I of the handbook; the ticket→PR machine
