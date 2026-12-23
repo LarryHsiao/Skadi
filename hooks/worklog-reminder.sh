@@ -19,8 +19,7 @@
 # The root has a sane default (~/work) rather than being off until configured
 # — the line just moves for the rare machine where work projects live
 # elsewhere. Precedence: WORKLOG_WORK_ROOT env var (tests) >
-# ~/.skadi/worklog-work-root.md pointer, same shape as worklog-repo.md above >
-# the ~/work default.
+# the machine's declared work root (work-root.sh) > the ~/work default.
 POINTER="${WORKLOG_REPO_POINTER:-$HOME/.skadi/worklog-repo.md}"
 [ -s "$POINTER" ] || exit 0
 
@@ -31,12 +30,9 @@ PROJECT=$(basename "$RESOLVED")
 if [ -n "${WORKLOG_WORK_ROOT:-}" ]; then
   WORK_ROOT="$WORKLOG_WORK_ROOT"
 else
-  ROOT_POINTER="${WORKLOG_WORK_ROOT_POINTER:-$HOME/.skadi/worklog-work-root.md}"
-  if [ -s "$ROOT_POINTER" ]; then
-    WORK_ROOT="$(head -n 1 "$ROOT_POINTER")"
-  else
-    WORK_ROOT="$HOME/work"
-  fi
+  WORK_ROOT="$(bash "$(dirname "$0")/work-root.sh" show)"
+  # Empty means `show` failed; left so, it would match every path as work.
+  if [ -z "$WORK_ROOT" ] || [ "$WORK_ROOT" = "unset" ]; then WORK_ROOT="$HOME/work"; fi
 fi
 
 case "$RESOLVED" in

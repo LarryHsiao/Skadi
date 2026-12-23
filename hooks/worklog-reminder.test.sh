@@ -102,29 +102,43 @@ check_has "the bare work root itself defaults to work" 'default category is `wor
 # env-var override every test above relied on.
 ALT_ROOT="$WORK/elsewhere"
 mkdir -p "$ALT_ROOT/some-project"
-ROOT_POINTER="$WORK/worklog-work-root.md"
+ROOT_POINTER="$WORK/work-root.md"
 printf '%s\n' "$ALT_ROOT" > "$ROOT_POINTER"
 
-out=$(WORKLOG_REPO_POINTER="$POINTER" WORKLOG_WORK_ROOT_POINTER="$ROOT_POINTER" \
+out=$(WORKLOG_REPO_POINTER="$POINTER" WORK_ROOT_POINTER="$ROOT_POINTER" \
   CLAUDE_PROJECT_DIR="$ALT_ROOT/some-project" bash "$HOOK")
 check_has "a relocated work root defaults to work for a project under it" 'default category is `work`' "$out"
 
 # The old location is no longer work — but it still logs, now as personal.
-out=$(WORKLOG_REPO_POINTER="$POINTER" WORKLOG_WORK_ROOT_POINTER="$ROOT_POINTER" \
+out=$(WORKLOG_REPO_POINTER="$POINTER" WORK_ROOT_POINTER="$ROOT_POINTER" \
   CLAUDE_PROJECT_DIR="$WORK_ROOT/vitallink-ca" bash "$HOOK")
 check_has "the old location still logs once the root moves" "/handoff send worklog-inbox" "$out"
 check_has "the old location defaults to personal once the root moves" 'default category is `personal`' "$out"
 
 # ── 8 · with no override at all, the true default root is ~/work ──
 # HOME is scoped to this one call so the real machine's ~/work is never
-# touched; WORKLOG_WORK_ROOT_POINTER points at a file that doesn't exist,
+# touched; WORK_ROOT_POINTER points at a file that doesn't exist,
 # so resolution genuinely falls through to the hardcoded $HOME/work default.
 FAKE_HOME="$WORK/fakehome"
 mkdir -p "$FAKE_HOME/work/some-project"
 out=$(HOME="$FAKE_HOME" WORKLOG_REPO_POINTER="$POINTER" \
-  WORKLOG_WORK_ROOT_POINTER="$FAKE_HOME/.skadi/worklog-work-root.md" \
+  WORK_ROOT_POINTER="$FAKE_HOME/.skadi/work-root.md" \
   CLAUDE_PROJECT_DIR="$FAKE_HOME/work/some-project" bash "$HOOK")
 check_has "with nothing configured, \$HOME/work still defaults to work" 'default category is `work`' "$out"
+
+# A pointer that exists but cannot be read must not label everything work.
+# Root reads any file, and Git Bash ignores chmod, so ask before asserting.
+UNREADABLE="$WORK/unreadable.md"
+printf '%s\n' "$ALT_ROOT" > "$UNREADABLE"
+chmod 000 "$UNREADABLE"
+if [ -r "$UNREADABLE" ]; then
+  echo "  n/a  · this platform cannot make a file unreadable"
+  skip=$((skip + 1))
+else
+  out=$(HOME="$FAKE_HOME" WORKLOG_REPO_POINTER="$POINTER" WORK_ROOT_POINTER="$UNREADABLE" \
+    CLAUDE_PROJECT_DIR="$WORK/skadi" bash "$HOOK" 2>/dev/null)
+  check_has "an unreadable work root falls back, not everything is work" 'default category is `personal`' "$out"
+fi
 
 # ── 9 · a project name bearing a double quote keeps the JSON well-formed ──
 # The project name is interpolated into a JSON string; an unescaped quote

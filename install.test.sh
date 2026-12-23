@@ -197,7 +197,20 @@ bad_named="$(grep -c 'settings\.overlay\.json' "$TMP/overlaid/stderr" || true)"
 check "an invalid overlay stops the install, keeps settings.json, and is named" \
   "$expected_bad_overlay" "$bad_status:$bad_kept:$bad_named"
 
-# ── 12 · the clone's own settings are as they were ──
+# ── 12 · an undeclared work root is named, a declared one is not ──
+work_root_hints() { # home
+  HOME="$1" SKADI_LOCAL_SETTINGS="$1/settings.local.json" bash "$INSTALL" "$1/.claude" 2>/dev/null \
+    | grep -c '^work root undeclared' || true
+}
+expected_hints="1:absent:0"
+mkdir -p "$TMP/rootless/.claude" "$TMP/rootless/work"
+undeclared_hints="$(work_root_hints "$TMP/rootless")"
+[[ -e "$TMP/rootless/.skadi/work-root.md" ]] && seeded="present" || seeded="absent"
+HOME="$TMP/rootless" bash "$HERE/hooks/work-root.sh" set "$TMP/rootless/work" >/dev/null 2>&1
+check "install names an undeclared work root, never writes it, and is silent once declared" \
+  "$expected_hints" "$undeclared_hints:$seeded:$(work_root_hints "$TMP/rootless")"
+
+# ── 13 · the clone's own settings are as they were ──
 check "the real settings.local.json is unchanged" "$expected_real" "$(real_digest)"
 
 echo ""

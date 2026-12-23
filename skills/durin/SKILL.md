@@ -226,7 +226,7 @@ Send one entry for the whole sweep (not one per PR/MR — Narvi skips its own en
 printf '%s' "$ENTRY" | ~/.claude/hooks/handoff.sh send worklog-inbox
 ```
 
-`$ENTRY` opens with `[<category>] <repo basename>`. `<category>` is `work` when the swept repo lies beneath the work root (the absolute path in `~/.skadi/worklog-work-root.md` when that file exists, else `~/work`) and `personal` otherwise. `<repo basename>` is the basename of the swept repo (the `--repo` tree when given, else the cwd's git root), never a worktree name. The paragraph beneath names the PR/MR URLs mended, the forged and aborted counts, and any `scope-miss`, `verify-failed` or `weigh-failed` rows. Under `/moria`, each hall's Durin sends its own entry, so a sweep of N repos leaves N entries, each labelled with its own repo; Moria sends none of its own.
+`$ENTRY` opens with `[<category>] <repo basename>`. `<category>` is `work` when the swept repo lies beneath the work root (the absolute path in `~/.skadi/work-root.md` when that file exists, else `~/work`) and `personal` otherwise. `<repo basename>` is the basename of the swept repo (the `--repo` tree when given, else the cwd's git root), never a worktree name. The paragraph beneath names the PR/MR URLs mended, the forged and aborted counts, and any `scope-miss`, `verify-failed` or `weigh-failed` rows. Under `/moria`, each hall's Durin sends its own entry, so a sweep of N repos leaves N entries, each labelled with its own repo; Moria sends none of its own.
 
 A failed send is one trailing report line, `Worklog: send failed (<error>)`, never a stop. On success print `Worklog: sent`.
 

@@ -170,6 +170,7 @@
       "Bash(~/.claude/hooks/pengolodh-inject.sh:*)",
       "Bash(~/.claude/hooks/imladris.sh:*)",
       "Bash(~/.claude/hooks/subagent-runner.sh:*)",
+      "Bash(~/.claude/hooks/work-root.sh show)",
       "Bash(~/.claude/hooks/window-register.sh:*)",
       "Bash({{SKADI_ROOT}}/install.sh:*)",
       "Bash(xcrun:*)",
