@@ -101,6 +101,19 @@
     "criterion_zh": "適用於每一次判決讀作 FAIL、且其時間點落在某個任務段落之內（因此有地方可展示修補與否）的 Compliance Review，日期於 2026-07-16 以後。✓ 由修補判斷者——比對審查者自己的發現與該段落之後的所有回合——判定發現在段落收尾前已被修好 · ✗ 判定為未修好，或段落收尾時同一個缺陷仍原封不動。這一列拆出的是 review.verdict 自己「最終成果」比率裡折進去的那個子集：那一列問的是整體成果健不健全，這一列問的是，在失手的審查裡，有多少被抓到並修好——這正是 review.verdict 偏低時，單看那個數字分辨不出「審查在起作用」還是「工作真的粗心」的地方。判斷者答不出來的 FAIL（連不上模型，或尚未預熱）兩邊都不計入，另在該列下方記為未判定的數量，做法同 plan.accepted 的放棄計數。判斷者讀的只是文字——審查者的回報與段落本身的回合，並非逐字比對的差異——因此和 plan.accepted、plan.bug-reported 一樣是一種判斷，故歸在啟發式這一層。"
   },
   {
+    "id": "rule.worklog-sent",
+    "label": "A worklog entry is sent for every reviewed task",
+    "kind": "worklog-gate",
+    "tier": "heuristic",
+    "since": "2026-09-07",
+    "applies": "",
+    "complied": "",
+    "denom": "task segments closed PASS or FAIL",
+    "criterion": "Applies once per task segment whose last rendered line is 'Compliance Review: PASS' or 'FAIL', dated on or after 2026-09-07, the day after entries moved to the worklog-inbox channel. ✓ the segment sent an entry to worklog-inbox · ✗ it did not. A send counts only when handoff.sh's own confirmation line stands in a command's output; a read of the channel, a mention of it, or a failed send does not, and neither does a send whose output was silenced or went to the background. An entry sent in a later segment does not credit the earlier one, so a session that settles several tasks with one late entry reads low. A segment closed SKIPPED is excluded from both sides and counted beneath the row, split by whether it sent anyway: some were finished work and some were lookups, which owe nothing. Work that rendered no verdict line at all, such as a session that only deployed, is not seen by this row. It asks whether an entry was sent, not whether its text is accurate or whether the worklog repo filed it. Codex sessions are left out, since no hook asks Codex for an entry. On a machine with no worklog repo configured the row reads pending. Heuristic tier: the verdict line stands in for 'a task was finished', and the segment fold is an approximation.",
+    "label_zh": "每個經審查的任務都送出了 worklog",
+    "criterion_zh": "每一個最後寫下「Compliance Review: PASS」或「FAIL」的任務段落適用一次，日期於 2026-09-07 以後，即 entry 改送 worklog-inbox 頻道的次日。✓ 該段落有送出 entry 到 worklog-inbox · ✗ 沒有。指令輸出中有 handoff.sh 自己印出的確認行，才算送出；讀取該頻道、只是提到它，或送出失敗，都不算；輸出被隱藏或轉到背景執行的送出，也不算。在後面的段落才送出的 entry 不會記到前面的段落，因此用一則較晚的 entry 交代多項任務的 session 會讀得偏低。以 SKIPPED 收尾的段落兩邊都不計入，另記於該列下方，並分為已送與未送：其中有些是完成的工作，有些只是查詢，本來就不必送。完全沒有寫下判決行的工作，例如只做部署的 session，這一列看不到。這一列問的是有沒有送出，不問內容是否正確，也不問 worklog repo 是否已歸檔。Codex 的 session 不計入，因為沒有 hook 會要求 Codex 送 entry。沒有設定 worklog repo 的機器，這一列顯示為待建。歸在啟發式這一層：判決行只是「任務已完成」的替代訊號，段落切分也是近似。"
+  },
+  {
     "id": "verify.test",
     "label": "Code clears the test suite on its first run of a task",
     "kind": "verify",

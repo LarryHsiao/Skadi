@@ -94,7 +94,7 @@ import json, re, sys
 rows = json.load(open(sys.argv[1], encoding="utf-8"))
 kinds = {"workflow", "grammar", "freeform-gate", "post-gate", "task-shot", "plan-gate",
          "git-probe", "forge-probe", "bug-gate", "review-verdict", "review-recovered",
-         "verify"}
+         "verify", "worklog-gate"}
 tiers = {"deterministic", "structural", "heuristic"}
 req = {"id", "label", "kind", "tier", "applies", "complied", "denom", "criterion"}
 for r in rows:
@@ -4255,6 +4255,125 @@ Mithrandir coverage —
   check "prReviewHtml draws populated, empty and crowded states in both locales" "$expected_pr" "$actual_pr"
 else
   echo "  skip · prReviewHtml — node absent, JS not exercised"
+fi
+
+# ── 97 · worklog-gate: a segment closing PASS or FAIL is scored by whether its
+#         entry was sent; SKIPPED and verdictless ones are not. One fixture per
+#         branch, each a session of one task ──
+d=$(tmpdir)
+expected_worklog='sent=1/1 unsent=1/0 fail=1/1 read=1/0 echoed=1/0 errored=1/0 masked=1/0 flagged=1/1 confirmed=1/1 parallel=1/1 unanswered=1/0 clipped=1/1 codex=0/0 skipped=0/0 silent=0/0 last=0/0 quoted=0/0 early=0/0
+waived 1 sent, 3 unsent
+configured ok 12 6 waived {'"'sent': 1, 'unsent': 3"'}
+unconfigured pending None
+empty pointer pending'
+actual_worklog=$(python3 - "$SCAN" "$RUBRIC" "$d" <<'PY'
+import importlib.util as u, json, os, sys
+sys.stdout.reconfigure(encoding="utf-8")
+spec = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(spec); spec.loader.exec_module(m)
+rubric = json.load(open(sys.argv[2], encoding="utf-8"))
+entry = next(r for r in rubric if r["id"] == "rule.worklog-sent")
+SEND = "printf '%s' \"[personal] skadi (done)\" | ~/.claude/hooks/handoff.sh send worklog-inbox"
+CONFIRMED = "sent to 'worklog-inbox' as 'ab12' → /home/me/worklog-inbox/a.md"
+
+def session(name, close, command=None, result="", error=False, day="2026-12-01", parallel=False, answered=True):
+    """One task: a prompt, an edit, an optional Bash call, a closing line."""
+    def turn(kind, content):
+        return {"type": kind, "timestamp": day + "T10:00:00Z", "message": {"content": content}}
+    rows = [turn("user", "mend the reader"),
+            turn("assistant", [{"type": "tool_use", "id": "e", "name": "Edit", "input": {"file_path": "a.py"}}]),
+            turn("user", [{"type": "tool_result", "tool_use_id": "e", "content": "ok"}])]
+    if command:
+        rows.append(turn("assistant", [{"type": "tool_use", "id": "b", "name": "Bash", "input": {"command": command}}]))
+        if parallel:
+            rows.append(turn("assistant", [{"type": "tool_use", "id": "r", "name": "Read", "input": {}}]))
+            rows.append(turn("user", [{"type": "tool_result", "tool_use_id": "r", "content": "text"}]))
+        if answered:
+            rows.append(turn("user", [{"type": "tool_result", "tool_use_id": "b", "content": result, "is_error": error}]))
+    rows.append(turn("assistant", [{"type": "text", "text": "Done.\n" + close}]))
+    path = os.path.join(sys.argv[3], name + ".jsonl")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(json.dumps(r) for r in rows) + "\n")
+    return path
+
+def codex_session(name):
+    """The same task run by Codex, which no hook asks for an entry."""
+    def item(payload):
+        return {"type": "response_item", "timestamp": "2026-12-01T10:00:00Z", "payload": payload}
+    def said(role, text):
+        return item({"type": "message", "role": role, "content": [{"type": "output_text", "text": text}]})
+    rows = [said("user", "mend the reader"),
+            item({"type": "function_call", "name": "apply_patch", "arguments": "{}"}),
+            said("assistant", "Done.\n" + PASS)]
+    path = os.path.join(sys.argv[3], name + ".jsonl")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(json.dumps(r) for r in rows) + "\n")
+    return path
+
+PASS, FAIL = "Compliance Review: PASS", "Compliance Review: FAIL"
+SKIPPED = "Compliance Review: SKIPPED (reason: doc only)"
+paths = {
+    "sent": session("sent", PASS, SEND, CONFIRMED),
+    "unsent": session("unsent", PASS),
+    "fail": session("fail", FAIL, SEND, CONFIRMED),
+    "read": session("read", PASS, "~/.claude/hooks/handoff.sh read worklog-inbox", "empty"),
+    # output that shows the confirmation, not a send that printed it
+    "echoed": session("echoed", PASS, "git diff | grep 'send worklog-inbox'", "+" + CONFIRMED),
+    "errored": session("errored", PASS, SEND, "handoff.sh send: empty message body", error=True),
+    # a failed send whose exit status a later command hid
+    "masked": session("masked", PASS, SEND + " || true", "handoff.sh send: empty message body"),
+    "flagged": session("flagged", PASS, "handoff.sh send --from me 'worklog-inbox' hi", CONFIRMED),
+    # the send landed, though a later command in the same call failed
+    "confirmed": session("confirmed", PASS, SEND + "; false", CONFIRMED, error=True),
+    "parallel": session("parallel", PASS, SEND, CONFIRMED, parallel=True),
+    "unanswered": session("unanswered", PASS, SEND, answered=False),
+    # the confirmation stands past the length a result's text is clipped to
+    "clipped": session("clipped", PASS, SEND, "x" * m.TOOL_RESULT_KEEP + "\n" + CONFIRMED),
+    "codex": codex_session("codex"),
+    "skipped": session("skipped", SKIPPED, SEND, CONFIRMED),
+    "silent": session("silent", "All set."),
+    # the last verdict rendered decides, and a quoted one was never rendered
+    "last": session("last", PASS + "\n" + SKIPPED),
+    "quoted": session("quoted", SKIPPED + "\nnot `" + PASS + "`"),
+    "early": session("early", PASS, day="2026-09-01"),
+}
+print(" ".join("%s=%d/%d" % ((name,) + m.score_worklog_gate(m.read_turns(p), entry)[:2]) for name, p in paths.items()))
+files = list(paths.values()) + [session("skipped-unsent", SKIPPED)]
+waived = m._waived_sends([m.read_turns(f) for f in files], entry)
+print("waived %d sent, %d unsent" % (waived["sent"], waived["unsent"]))
+pointer = os.path.join(sys.argv[3], "worklog-repo.md")
+os.environ["WORKLOG_REPO_POINTER"] = pointer
+open(pointer, "w").write("/somewhere\n")
+item = m.apply_rubric(files, [entry])[0][0]
+print("configured", item["status"], item["applied"], item["complied"], "waived", item["waivedSends"])
+os.remove(pointer)
+item = m.apply_rubric(files, [entry])[0][0]
+print("unconfigured", item["status"], item["rate"])
+open(pointer, "w").close()
+print("empty pointer", m.apply_rubric(files, [entry])[0][0]["status"])
+PY
+)
+check "worklog-gate: each branch scores as named, waivers stand apart, no worklog repo reads pending" "$expected_worklog" "$actual_worklog"
+
+# ── 98 · the worklog row's waived note, in both locales, singular and plural ──
+if command -v node >/dev/null 2>&1; then
+  wljs="$ROOT/worklogwaived.js"
+  python3 - "$SCAN" "$wljs" <<'PY'
+import importlib.util as u, sys, re
+spec = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(spec); spec.loader.exec_module(m)
+strings = re.search(r"const STRINGS = \{.*?\n\};", m._PAGE, re.S).group(0)
+open(sys.argv[2], "w", encoding="utf-8").write(strings + """
+console.log(STRINGS.en.worklogWaived(1, 0));
+console.log(STRINGS.en.worklogWaived(3, 2));
+console.log(STRINGS.zh.worklogWaived(3, 2));
+""")
+PY
+  expected_wlnote='1 segment closed with a reasoned SKIPPED — excluded from this rate: 1 sent an entry, 0 did not.
+5 segments closed with a reasoned SKIPPED — excluded from this rate: 3 sent an entry, 2 did not.
+5 個段落以具名理由的 SKIPPED 收尾——不計入此比率：3 段已送出，2 段未送出。'
+  actual_wlnote=$(node "$wljs" 2>&1)
+  check "worklog row names its waived segments in both locales" "$expected_wlnote" "$actual_wlnote"
+else
+  echo "  skip · worklogWaived — node absent, JS not exercised"
 fi
 
 echo ""

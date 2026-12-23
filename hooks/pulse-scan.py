@@ -113,6 +113,10 @@ def _tool_names(message):
 
 TOOL_RESULT_KEEP = 240
 ANSWERED_MARK = "Your questions have been answered"
+# The line handoff.sh prints once a worklog entry is written to its channel.
+# Held to the start of a line, so a `grep -n` or a diff that shows this text
+# behind a prefix is not read as a send.
+WORKLOG_SENT_RE = re.compile(r"^sent to 'worklog-inbox' as '[^'\n]*' → ", re.M)
 
 
 def _tool_results(message):
@@ -120,7 +124,8 @@ def _tool_results(message):
     _turn_text keeps prose only, so a turn that is purely a tool result reads
     as empty — but the plan-gate scorer must tell an answered AskUserQuestion
     from a rejected one, and only the result block says which. The text is
-    clipped: the marker that decides it stands at the front. tool_use_id lets
+    clipped: the marker that decides it stands at the front. worklog_sent is read
+    before the clip, since a send often follows long output. tool_use_id lets
     _tool_result_for pair a Bash call with its own answer inside a turn that
     ran several tools at once; a Codex-translated block carries none (see
     _codex_tool_result)."""
@@ -137,6 +142,7 @@ def _tool_results(message):
         text = body if isinstance(body, str) else json.dumps(body, ensure_ascii=False)
         results.append({"is_error": bool(block.get("is_error")),
                         "text": text[:TOOL_RESULT_KEEP],
+                        "worklog_sent": bool(WORKLOG_SENT_RE.search(text)),
                         "tool_use_id": block.get("tool_use_id")})
     return results
 
@@ -1046,6 +1052,12 @@ _SEGMENT_CLOSER_RE = re.compile(_VERDICT_PREFIX + r"(PASS|FAIL|SKIPPED)")
 _QUOTE_CHARS = "`'\""
 
 
+def _is_quoted(text, start):
+    """Whether the marker standing at `start` sits directly behind a quote
+    character, so it is being talked about rather than rendered."""
+    return start > 0 and text[start - 1] in _QUOTE_CHARS
+
+
 def _renders_verdict(text):
     """Whether this prose actually closed a task with a verdict, rather than
     merely quoting the marker while talking about it."""
@@ -1386,8 +1398,7 @@ def _waiver_reason(seg_turns, skipped_re):
             continue
         text = turn["text"]
         for match in skipped_re.finditer(text):
-            quoted = match.start() > 0 and text[match.start() - 1] in _QUOTE_CHARS
-            if not quoted:
+            if not _is_quoted(text, match.start()):
                 reason = text[match.end():].split("\n", 1)[0]
     return reason
 
@@ -1634,6 +1645,80 @@ def _unjudged_fails(sessions, entry):
     mend_cache = _mend_verdicts()
     return sum(1 for turns in sessions for item in _review_fail_items(turns, entry)
                if mend_cache.get(item["key"]) not in (MENDED_VERDICT, UNMENDED_VERDICT))
+
+
+def _worklog_configured():
+    """Whether this machine names a worklog repo — the same pointer, and the
+    same test seam, worklog-reminder.sh reads before it asks for an entry."""
+    pointer = os.environ.get("WORKLOG_REPO_POINTER",
+                             os.path.expanduser("~/.skadi/worklog-repo.md"))
+    return os.path.isfile(pointer) and os.path.getsize(pointer) > 0
+
+
+def _segment_verdict(seg_turns):
+    """The last verdict an assistant turn of this segment rendered — PASS, FAIL
+    or SKIPPED — or None. A quoted marker is a mention (see _is_quoted)."""
+    verdict = None
+    for turn in seg_turns:
+        if turn["type"] != "assistant":
+            continue
+        for match in _SEGMENT_CLOSER_RE.finditer(turn["text"]):
+            if not _is_quoted(turn["text"], match.start()):
+                verdict = match.group(1)
+    return verdict
+
+
+def _worklog_sent(seg_turns):
+    """Whether handoff.sh confirmed a worklog entry within this segment. Only
+    the confirmation counts: how the command was written cannot tell a send
+    from a mention of one, nor a send that landed from one that failed. A send
+    whose output was silenced or went to the background therefore reads as a
+    miss; 3 of about 1,060 in the live roots did on 2026-12-23."""
+    return any(result["worklog_sent"]
+               for turn in seg_turns for result in turn["tool_results"])
+
+
+def _worklog_segments(turns, entry):
+    """This session's task segments as (seg_turns, size, verdict). Yields
+    nothing for a Codex session: worklog-reminder.sh is wired for Claude only,
+    so Codex is never asked for an entry and owes none."""
+    if turns and turns[0]["runtime"] == "codex":
+        return
+    for seg, size in _sized_segments(_prompt_runs(turns, entry.get("since", ""))):
+        seg_turns = _segment_turns(seg)
+        yield seg_turns, size, _segment_verdict(seg_turns)
+
+
+def score_worklog_gate(turns, entry):
+    """applied = task segments whose last rendered verdict is PASS or FAIL;
+    complied = those that sent a worklog entry before the segment ended. A
+    segment closed SKIPPED is counted beside the rate (see _waived_sends), and
+    one that rendered no verdict is left out: neither says plainly that a piece
+    of work was finished, which is what owes an entry."""
+    applied = 0
+    complied = 0
+    cuts = _new_cuts()
+    for seg_turns, size, verdict in _worklog_segments(turns, entry):
+        if verdict not in ("PASS", "FAIL"):
+            continue
+        applied += 1
+        ok = _worklog_sent(seg_turns)
+        if ok:
+            complied += 1
+        _bump_run(cuts, seg_turns, ok, size)
+    return applied, complied, cuts
+
+
+def _waived_sends(sessions, entry):
+    """The segments score_worklog_gate leaves out for closing SKIPPED, split by
+    whether each sent an entry anyway. Reported beneath the row: a waived review
+    may close finished work or a mere lookup, and the transcript cannot tell."""
+    counts = {"sent": 0, "unsent": 0}
+    for turns in sessions:
+        for seg_turns, _, verdict in _worklog_segments(turns, entry):
+            if verdict == "SKIPPED":
+                counts["sent" if _worklog_sent(seg_turns) else "unsent"] += 1
+    return counts
 
 
 def _unreviewed_segments(sessions, entry):
@@ -2323,7 +2408,8 @@ def apply_rubric(files, rubric):
                "review-verdict": score_review_verdict,
                "review-recovered": score_review_recovered,
                "task-shot": score_task_shot, "plan-gate": score_plan_gate,
-               "bug-gate": score_bug_gate, "verify": score_verify}
+               "bug-gate": score_bug_gate, "verify": score_verify,
+               "worklog-gate": score_worklog_gate}
     sessions = [read_turns(f) for f in files]
     session_is_sweep = [_is_sweep_session(turns) for turns in sessions]
     if any(entry["kind"] == "plan-gate" for entry in rubric):
@@ -2342,7 +2428,9 @@ def apply_rubric(files, rubric):
                 "criterion": entry.get("criterion", ""),
                 "labelZh": entry.get("label_zh", ""),
                 "criterionZh": entry.get("criterion_zh", "")}
-        if kind not in scorers:  # git-probe / forge-probe — not built yet
+        # git-probe / forge-probe are not built yet; a machine with no worklog
+        # repo is never asked for an entry, so its row has nothing to rate.
+        if kind not in scorers or (kind == "worklog-gate" and not _worklog_configured()):
             items.append({**base, "applied": None, "complied": None,
                           "rate": None, "status": "pending"})
             continue
@@ -2409,6 +2497,8 @@ def apply_rubric(files, rubric):
                 item["unjudged"] = _unjudged_fails(sessions, entry)
             if kind == "verify":
                 item["unmeasured"] = _unmeasured_runs(sessions, entry)
+            if kind == "worklog-gate":
+                item["waivedSends"] = _waived_sends(sessions, entry)
             items.append(item)
         except re.error as err:
             print("pulse-scan: %s matcher error: %s" % (entry["id"], err), file=sys.stderr)
@@ -2836,6 +2926,7 @@ const STRINGS = {
     reviewWaived: (n) => `${n} segment${n === 1 ? "" : "s"} waived the review with a reasoned SKIPPED — excluded from this rate, neither credited nor penalized.`,
     bugUnattributed: (n) => `${n} bug report${n === 1 ? "" : "s"} named no completion — each still counts its target clean, so this rate reads high by up to that many.`,
     runsUnmeasured: (n) => `${n} run${n === 1 ? "" : "s"} piped their output without 'set -o pipefail', so the exit status read is the pipe's, not the check's — excluded rather than counted as passes.`,
+    worklogWaived: (sent, unsent) => `${sent + unsent} segment${sent + unsent === 1 ? "" : "s"} closed with a reasoned SKIPPED — excluded from this rate: ${sent} sent an entry, ${unsent} did not.`,
     bySize: "By size — ", bySizeWholeScan: "By size, whole scan — ",
     sizes: { ungauged: "no gauge" },
     sizeCell: (label, rate, complied, applied, waived) => `${label} ${rate} (${complied}/${applied}${waived ? `, ${waived} waived` : ""})`,
@@ -2893,6 +2984,7 @@ const STRINGS = {
     reviewWaived: (n) => `${n} 個段落以具名理由的 SKIPPED 免除審查——不計入此比率，既不記功亦不記過。`,
     bugUnattributed: (n) => `${n} 筆缺陷回報指不出對應的完成項——它們的目標仍被算作乾淨，因此此比率最多高估這麼多。`,
     runsUnmeasured: (n) => `${n} 次執行把輸出接上管線卻未加 'set -o pipefail'，讀到的結束碼屬於管線而非檢查本身——予以排除，而不是記成通過。`,
+    worklogWaived: (sent, unsent) => `${sent + unsent} 個段落以具名理由的 SKIPPED 收尾——不計入此比率：${sent} 段已送出，${unsent} 段未送出。`,
     bySize: "依規模 — ", bySizeWholeScan: "依規模（整段掃描）— ",
     sizes: { ungauged: "無量表" },
     sizeCell: (label, rate, complied, applied, waived) => `${label} ${rate}（${complied}/${applied}${waived ? `，${waived} 段免除` : ""}）`,
@@ -3377,6 +3469,8 @@ function render(tab, model, effort, days) {
     const reasons = reasonsLine(i);
     const unpinned = i.unattributed ? `<p class="gnote">${esc(S().bugUnattributed(i.unattributed))}</p>` : "";
     const unmeasured = i.unmeasured ? `<p class="gnote">${esc(S().runsUnmeasured(i.unmeasured))}</p>` : "";
+    const sends = i.waivedSends && (i.waivedSends.sent + i.waivedSends.unsent) > 0
+      ? `<p class="gnote">${esc(S().worklogWaived(i.waivedSends.sent, i.waivedSends.unsent))}</p>` : "";
     const sizes = sizeLine(i, mSel || eSel || wSel);
     const critRow = i.criterion ? `<tr class="critrow" data-crit="${esc(i.id)}"><td colspan="3"><div class="crit">${criterionHtml(itemCriterion(i))}</div></td></tr>` : "";
     // The rate above obeys the selected chip, as every row does; the chart below
@@ -3385,7 +3479,7 @@ function render(tab, model, effort, days) {
     const gateRow = i.byDate !== undefined
       ? `<tr class="gaterow"><td colspan="3">${gateChart(i, model)}</td></tr>` : "";
     return `<tr class="${i.status !== "ok" ? "pending" : ""}">
-      <td><code>${esc(i.id)}</code> ${info} ${statusBadge}<br>${esc(itemLabel(i))}${bar}${excluded}${waived}${reasons}${unpinned}${unmeasured}${sizes}</td>
+      <td><code>${esc(i.id)}</code> ${info} ${statusBadge}<br>${esc(itemLabel(i))}${bar}${excluded}${waived}${reasons}${unpinned}${unmeasured}${sends}${sizes}</td>
       <td>${esc(rate)}</td><td>${esc(n)}</td></tr>${critRow}${gateRow}`;
   };
   document.getElementById("rows").innerHTML = Object.keys(groups).sort((a, b) => tierRank(a) - tierRank(b)).map(t =>

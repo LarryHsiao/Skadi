@@ -234,8 +234,8 @@ own once rendered.
   per size — `minimum`, `medium`, `heavy`, and "no gauge" — as a rate with its
   counts (`bySize` in the row's JSON). `plan.accepted` files a gate under the
   tier its own gauge names. The segment rows (`rule.compliance-review`,
-  `plan.bug-reported`, both `verify.*`) file a segment under the nearest gauge
-  standing before it: its own opening run up to the first edit, then each
+  `rule.worklog-sent`, `plan.bug-reported`, both `verify.*`) file a segment
+  under the nearest gauge standing before it: its own opening run up to the first edit, then each
   earlier run back to and including the previous mutating one
   (`_opening_size`). "No gauge" therefore mixes three things the transcript
   cannot tell apart: a later step of a task gauged once at its start, a session
@@ -270,6 +270,20 @@ own once rendered.
   - Measured 2026-12-01, of 102 waivers: 56 doc / comment / wording, 14 data /
     config / version, 11 mid-task step, 7 small code change, 4 no net change,
     2 reviewed elsewhere, 8 other; 25 authored a code file.
+- **`rule.worklog-sent` asks whether a reviewed task sent its worklog entry.**
+  Applied is each task segment whose last rendered verdict is `PASS` or `FAIL`;
+  complied is those that sent to `worklog-inbox` within the segment.
+  - Only the confirmation line `handoff.sh` prints is read as a send. One whose
+    output was silenced or went to the background reads as a miss.
+  - A segment closed `SKIPPED` is counted beneath the row as sent or unsent.
+    The unsent ones are no miss count: many closed a lookup, which owes nothing.
+  - Work with no verdict line, such as a session that only deployed, is not
+    seen. Neither is a Codex session: no hook asks Codex for an entry.
+  - One late entry covering several tasks credits only the segment it was sent
+    in, so the row reads low for a session that settles its worklog at the end.
+  - It reads `pending` where `~/.skadi/worklog-repo.md` is absent or empty.
+  - It counts and guards nothing. Read it before adding a Stop hook that blocks
+    on a missing entry (`docs/workflow/maintenance.md`, *Escalation ladder*).
 - **Each run records the config's own weight.** `history.jsonl` carries
   `weight.alwaysLoaded` — the characters of `CLAUDE.md` plus each `@docs/...`
   file it names, read from the heaviest config root — and `weight.reminders`,
