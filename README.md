@@ -214,32 +214,34 @@ copies only their cadence (sentence length, connectives, how often you hedge),
 never their facts. Without it, `/findegil` writes from its rule alone. It stays
 out of this repo for the same reason as `tone-external.md`.
 
-**`~/.skadi/profiles/<profile>/subagent-runner.md`** names the CLI a session
-in that profile hands delegated work to instead of spawning an Agent-tool
-subagent (`codex exec`, say, in a work profile with spare Codex quota), or
-`none`. Per profile on purpose: a machine may hold `codex` and still want it
-only for work. `install.sh` never writes it — it prints a hint per unset
-profile — and the first session there that wants a subagent asks once.
-`SKADI_PROFILE=<profile> hooks/subagent-runner.sh init` seeds it from a
-runner found on `PATH`, `init --none` records the refusal, `show` prints it.
-A `readonly=` line adds a second command for review and search, a work
-`claude -p` say; the form is in `docs/workflow/delegation.md`.
-To lend a personal profile a company account for work only, add the line
-`scope=work`: `show` then prints `none` outside the declared work root (below).
-`hooks/company-account-guard.py` denies a session under such a profile that
-types `codex exec` or the work Claude itself from elsewhere. It reads the
-command's text, so a call inside a script gets by, and it never touches what
-you type in a terminal.
+**`~/.skadi/profiles/<profile>/subagent-runner.md`** lists the outside AI tools
+a session in that profile hands delegated work to before it spends its own quota
+on an Agent-tool subagent, or `none`. One `[name]` section per tool, used top to
+bottom, each with its command, the folders it may run in, and how much of its
+quota may be used; the format is in `docs/workflow/delegation.md`. Per profile
+on purpose: a machine may hold `codex` and still want it only for work.
+`install.sh` never writes it — it prints a hint per unset profile — and the
+first session there that wants a subagent asks once.
+`SKADI_PROFILE=<profile> hooks/subagent-runner.sh init` seeds it from a tool
+found on `PATH`, `init --none` records the refusal, `show` prints the tools for
+the current folder, and `pick read default` names the one to use now.
+To lend a personal profile a company account for work only, give that tool a
+`folders` line. `hooks/company-account-guard.py` denies a session that types the
+tool's CLI itself from elsewhere. It reads the command's text, so a call inside
+a script gets by, and it never touches what you type in a terminal.
+`hooks/runner-first-guard.py` denies a built-in subagent while a listed tool
+could take the job. A file in the older format (a bare command on line 1) is
+ignored until it is rewritten; meanwhile Codex, and every Claude account but the
+session's own, are denied.
 
 **`~/.skadi/work-root.md`** names the folder this machine's work projects live
 beneath, one absolute path. Declare it once per machine with
 `hooks/work-root.sh set <path>`, which refuses a folder that does not exist or
 one that holds your whole home folder; `show` prints it, or `unset`.
 `install.sh` never writes it and prints a hint while it is undeclared. The
-worklog reminder takes its default category from it, falling back to `~/work`;
-a `scope=work` runner has no fallback. It replaces
-`~/.skadi/worklog-work-root.md`, which is no longer read: a machine that had
-one declares again.
+worklog reminder takes its default category from it, falling back to `~/work`.
+It replaces `~/.skadi/worklog-work-root.md`, which is no longer read: a machine
+that had one declares again.
 
 **`~/.skadi/profiles/<profile>/settings.overlay.json`** holds settings that
 belong to one profile on one machine — a work telemetry endpoint and its hooks,

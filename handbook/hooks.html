@@ -75,7 +75,11 @@
           </tr>
           <tr>
             <td><span class="name">company-account-guard</span></td>
-            <td>Under a profile whose runner is scoped to work, deny a Codex or work-Claude call made outside the declared work root</td>
+            <td>Deny a call to an outside AI tool made outside the folders the profile's order file holds it to</td>
+          </tr>
+          <tr>
+            <td><span class="name">runner-first-guard</span></td>
+            <td>Deny a built-in subagent while an outside tool in the profile's order file could take the job, and name the command to run</td>
           </tr>
           <tr>
             <td><span class="name">destructive-warn</span></td>
@@ -189,7 +193,7 @@
           </tr>
           <tr>
             <td><span class="name">subagent-runner</span></td>
-            <td>Show or seed the profile's external subagent runner pointer (<code>~/.skadi/profiles/&lt;profile&gt;/subagent-runner.md</code>) that <i>Delegation Discipline</i> prefers over an Agent-tool spawn</td>
+            <td>Show, seed, or choose from the profile's outside AI tools (<code>~/.skadi/profiles/&lt;profile&gt;/subagent-runner.md</code>), which <i>Delegation Discipline</i> puts before an Agent-tool spawn</td>
           </tr>
           <tr>
             <td><span class="name">work-root</span></td>

@@ -1232,7 +1232,7 @@ _READ_ONLY_RE = re.compile(r"read[- ]only", re.I)
 _REVIEW_ASK_RE = re.compile(r"\b(?:review|audit)", re.I)
 
 # The external runner a profile may hand subagent work to instead of the Agent
-# tool: codex, and `claude -p` for a `readonly=` line (docs/workflow/
+# tool: codex, and `claude -p` for a second Claude account (docs/workflow/
 # delegation.md). A new runner adds its command here, or its reviews read as
 # never run.
 _RUNNER_RE = re.compile(r"\b(?:codex\s+exec|claude\s+(?:-p|--print))\b")

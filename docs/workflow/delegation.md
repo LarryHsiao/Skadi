@@ -51,42 +51,116 @@ Rules of thumb:
 
 ## External runner
 
-`~/.skadi/profiles/<profile>/subagent-runner.md` (CLAUDE.md, *Delegation
-Discipline*; the profile from `SKADI_PROFILE`) may name a CLI to run delegated
-work through instead of the Agent tool. Its shape:
+Outside AI tools set up on this machine go first, in the order the machine's
+owner wrote, and the session's own quota goes last. Whether to delegate at all
+is settled above and does not change because quota is spare.
+
+### Asking
+
+From the folder the work will run in, before every dispatch:
 
 ```
-codex exec --sandbox workspace-write -m {model} -
-mechanical=gpt-5.6-luna
-default=gpt-5.6-terra
-strong=gpt-5.6-sol
+~/.claude/hooks/subagent-runner.sh pick read default
+runner=codex
+command=codex exec --sandbox workspace-write -m gpt-5.6-terra -
+because=5h 3% + 5%, week 1% + 5% within the 80% limit
 ```
 
-Line 1 is the command, prompt on stdin, `{model}` replaced by the slug for
-the tier chosen from the roster above. Dispatch through it exactly as through
-the Agent tool: the triad below, the report contract, the escalation ladder
-all hold; pick the tier, substitute its slug, pipe the brief. The Codex
-column of the roster is what `hooks/subagent-runner.sh init` writes when it
-finds `codex` on PATH; another runner is written by hand in the same shape.
-`none` means the profile has no runner — use the Agent tool. Fall back to the
-Agent tool regardless when the task needs the conversation's live context or
-Claude-only tooling (an `isolation: "worktree"` spawn, a `fork`).
+- First word: `read` for review, search and research; `write` for work that
+  edits files. Second: the tier from the roster above.
+- `--count N` when N such jobs will run at once. `--small` for one short
+  read-only job: a few files, one question.
+- Pipe the brief to `command` on stdin. The triad, the report contract and the
+  escalation ladder below hold as they do for the Agent tool.
+- `runner=builtin` means use the Agent tool; each `passed=` line says why a tool
+  was not chosen.
 
-A `readonly=` line, added by hand, names a second command for work that only
-reads: review, search, research over the tree. A second Claude account serves
-here, its config root taken from the machine's `~/.skadi/install/roots.tsv`:
+Good: a review in a project under a listed folder → `pick read default`, then
+the brief piped to the command it printed.
+Bad: typing `codex exec` because it answered yesterday. The quota, and the
+folder, may have changed.
+
+### The order file
+
+`~/.skadi/profiles/<profile>/subagent-runner.md` (the profile from
+`SKADI_PROFILE`), written by hand on each machine and never installed. One
+section per tool, used top to bottom, named freely:
 
 ```
-readonly=CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude -p --setting-sources "" --settings "$HOME/.skadi/profiles/work/settings.overlay.json" --strict-mcp-config --no-session-persistence --tools "Read,Grep,Glob" --model {model}
+[codex]
+command  = codex exec --sandbox workspace-write -m {model} -
+use      = read, write
+folders  = ~/work
+quota    = codex
+limit    = read 80, write 60
+estimate = mechanical 2, default 5, strong 8
+models   = mechanical:gpt-5.6-luna, default:gpt-5.6-terra, strong:gpt-5.6-sol
+
+[company-claude]
+command  = CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude -p --setting-sources "" --settings "$HOME/.skadi/profiles/work/settings.overlay.json" --strict-mcp-config --no-session-persistence --tools "Read,Grep,Glob" --model {model}
+use      = read
+folders  = ~/work
+models   = mechanical:haiku, default:sonnet, strong:opus
 ```
 
-Its `{model}` takes the roster's Claude column. Keep every flag, with `-p`
-first, where `/este` looks for it: `--tools` leaves no way to write, and
+| Key | Meaning |
+|---|---|
+| `command` | The CLI, prompt on stdin, `{model}` replaced by the tier's model. It starts with the tool itself, or variables and then the tool; a shell, interpreter or launcher such as `npx` in front is refused. |
+| `use` | `read`, `write`, or both. |
+| `folders` | Where it may run, `~` or absolute, commas between. **Leave it out only for a tool that may see every project.** |
+| `quota` | `codex` reads the 5-hour and weekly use from Codex's own session logs; `command` must then start with `codex`, with nothing before it but variables. Left out, the quota cannot be read. |
+| `limit` | The highest use, in percent, a job may reach. Default `read 80, write 60`: a writer cut off midway costs more than a reader. |
+| `estimate` | What one job of a tier may burn of the 5-hour quota, in percent. The same figure is added to the weekly use, which overstates it. |
+| `models` | The model for each tier. A tier left out is never sent to this tool. |
+
+- A tool whose quota cannot be read, or a tier with no `estimate`, takes one
+  small read-only job at a time.
+- `company-account-guard.py` holds a tool to its `folders` by the first word of
+  `command`, and tells Codex and Claude accounts apart by `CODEX_HOME` and
+  `CLAUDE_CONFIG_DIR`. While any Codex tool is held, a Codex account the file
+  does not list is held too.
+- `none` alone means this profile has no outside tool. No file means nobody
+  asked yet.
+- A file with an unknown key, a stray line or the older format is ignored whole,
+  with the reason printed: a mistyped `folders` must not open a company account
+  to every project. Until it is mended, `company-account-guard.py` denies Codex
+  and every Claude account but the session's own.
+- The estimates above are the highest seen for `default` and `strong` over 187
+  `codex exec` runs on a team plan (2026-12); `mechanical` had 3 runs and is a
+  guess. The two limits are starting values, not measurements. Another plan
+  needs its own figures.
+
+### When quota runs out
+
+- A tool reports its limit reached → `subagent-runner.sh exhausted <name>`, with
+  `--until <epoch>` when it names the reset; without, it is left out for five
+  hours. Then `pick` again, and name the switch in the report.
+- A writer cut off midway leaves a half-made change. Read `git diff` first, then
+  brief the successor on what stands and what is left. Do not start it over.
+- One heavy job can burn a window at once. Split it, send the parts one after
+  another, and `pick` before each.
+- A poor answer is not a spent quota: that follows the escalation ladder below.
+- Not logged in, or the CLI fails to start: treat it as spent, and say which.
+
+### When the Agent tool is right anyway
+
+A task that needs this conversation's live context or Claude-only tooling. The
+brief then carries the line `runner-exempt: <reason>`, because
+`hooks/runner-first-guard.py` denies a built-in subagent while an outside tool
+could take the job. A `fork`, an `isolation: "worktree"` spawn and the
+`web-fetch` agent pass without it. The guard does not see agents started by the
+Workflow tool, and takes the exemption at its word.
+
+### A second Claude account as a reader
+
+`[company-claude]` above is that case; its config root is in the machine's
+`~/.skadi/install/roots.tsv`. Keep every flag, with `-p` first, where `/este`
+looks for it: `--tools` leaves no way to write, and
 `--setting-sources ""` keeps out the user and project settings, whose hooks
 could write elsewhere or drain this repo's handoff channel.
 `--strict-mcp-config` keeps out the MCP servers. The worker so started has no
 shell and loads no `CLAUDE.md`, so put the diff and the rules to weigh it by in
-the brief. Work that writes goes to line 1.
+the brief.
 
 `--settings` hands back the one part of the settings the account's owner needs:
 the profile's `settings.overlay.json` (README), here its usage telemetry. The
@@ -95,12 +169,6 @@ the tree or reads a handoff channel. Leave the flag out where the profile has no
 overlay. Do not use `--safe-mode` in place of these two flags: measured on
 Claude Code 2.1.357, it still sends the token counts but skips
 `otelHeadersHelper`, so they go out with no credential.
-
-A `scope=work` line, added by hand, holds the whole file to the folders beneath
-the machine's declared work root (`hooks/work-root.sh`): `show` prints the
-runner there and `none` everywhere else, or while no root is declared. It is
-for a personal profile lent a company account. The answer belongs to the folder
-`show` ran in, so run it, and the runner, from the folder the work is in.
 
 ## The dispatch triad — every delegation prompt carries all three
 
