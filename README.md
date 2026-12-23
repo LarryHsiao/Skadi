@@ -221,6 +221,24 @@ only for work. `install.sh` never writes it — it prints a hint per unset
 profile — and the first session there that wants a subagent asks once.
 `SKADI_PROFILE=<profile> hooks/subagent-runner.sh init` seeds it from a
 runner found on `PATH`, `init --none` records the refusal, `show` prints it.
+A `readonly=` line adds a second command for review and search, a work
+`claude -p` say; the form is in `docs/workflow/delegation.md`.
+To lend a personal profile a company account for work only, add the line
+`scope=work`: `show` then prints `none` outside the declared work root (below).
+`hooks/company-account-guard.py` denies a session under such a profile that
+types `codex exec` or the work Claude itself from elsewhere. It reads the
+command's text, so a call inside a script gets by, and it never touches what
+you type in a terminal.
+
+**`~/.skadi/work-root.md`** names the folder this machine's work projects live
+beneath, one absolute path. Declare it once per machine with
+`hooks/work-root.sh set <path>`, which refuses a folder that does not exist or
+one that holds your whole home folder; `show` prints it, or `unset`.
+`install.sh` never writes it and prints a hint while it is undeclared. The
+worklog reminder takes its default category from it, falling back to `~/work`;
+a `scope=work` runner has no fallback. It replaces
+`~/.skadi/worklog-work-root.md`, which is no longer read: a machine that had
+one declares again.
 
 **`~/.skadi/profiles/<profile>/settings.overlay.json`** holds settings that
 belong to one profile on one machine — a work telemetry endpoint and its hooks,

@@ -451,7 +451,7 @@ Send one entry, after the replies and before the report, with the body on stdin:
 printf '%s' "$ENTRY" | ~/.claude/hooks/handoff.sh send worklog-inbox
 ```
 
-`$ENTRY` opens with the header line `[<category>] <repo basename>`. `<category>` is `work` when the source repo lies beneath the work root (the absolute path in `~/.skadi/worklog-work-root.md` when that file exists, else `~/work`) and `personal` otherwise. `<repo basename>` is the basename of the source repo from pre-flight step 1c, never the workspace or worktree name (the reminder hook's default project is the worktree's, and reads false here). The paragraph beneath says what was done, why, and the outcome: the PR/MR URL, how many comments were forged and aborted, and the `Weighed:` value.
+`$ENTRY` opens with the header line `[<category>] <repo basename>`. `<category>` is `work` when the source repo lies beneath the work root (the absolute path in `~/.skadi/work-root.md` when that file exists, else `~/work`) and `personal` otherwise. `<repo basename>` is the basename of the source repo from pre-flight step 1c, never the workspace or worktree name (the reminder hook's default project is the worktree's, and reads false here). The paragraph beneath says what was done, why, and the outcome: the PR/MR URL, how many comments were forged and aborted, and the `Weighed:` value.
 
 A failed send is a line in the report (`Worklog: send failed (<error>)`), never a stop. Skip this step when invoked with `--no-confirm` — that is sweep mode, where `/durin` sends one entry per repo swept (and so `/moria` one per hall) rather than one per PR.
 

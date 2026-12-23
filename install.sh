@@ -457,5 +457,13 @@ hint_subagent_runner() {
 }
 hint_subagent_runner
 
+# The work root is declared by the user, never guessed from a ~/work that
+# happens to stand (hooks/work-root.sh).
+hint_work_root() {
+  [ "$(bash "$REPO/hooks/work-root.sh" show)" = "unset" ] || return 0
+  echo "work root undeclared — hooks/work-root.sh set <path to the folder your work projects live in>"
+}
+hint_work_root
+
 echo ""
 echo "Done."

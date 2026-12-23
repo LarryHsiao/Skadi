@@ -72,6 +72,27 @@ finds `codex` on PATH; another runner is written by hand in the same shape.
 Agent tool regardless when the task needs the conversation's live context or
 Claude-only tooling (an `isolation: "worktree"` spawn, a `fork`).
 
+A `readonly=` line, added by hand, names a second command for work that only
+reads: review, search, research over the tree. A second Claude account serves
+here, its config root taken from the machine's `~/.skadi/install/roots.tsv`:
+
+```
+readonly=CLAUDE_CONFIG_DIR="$HOME/.claude-work" claude -p --safe-mode --strict-mcp-config --no-session-persistence --tools "Read,Grep,Glob" --model {model}
+```
+
+Its `{model}` takes the roster's Claude column. Keep every flag, with `-p`
+first, where `/este` looks for it: `--tools` leaves no way to write, and
+`--safe-mode` keeps out the hooks and MCP servers that could write elsewhere or
+drain this repo's handoff channel. The worker so
+started has no shell and loads no `CLAUDE.md`, so put the diff and the rules to
+weigh it by in the brief. Work that writes goes to line 1.
+
+A `scope=work` line, added by hand, holds the whole file to the folders beneath
+the machine's declared work root (`hooks/work-root.sh`): `show` prints the
+runner there and `none` everywhere else, or while no root is declared. It is
+for a personal profile lent a company account. The answer belongs to the folder
+`show` ran in, so run it, and the runner, from the folder the work is in.
+
 ## The dispatch triad — every delegation prompt carries all three
 
 1. **Goal and why.** What to produce and why it matters — the subagent has not
