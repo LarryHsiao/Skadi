@@ -211,41 +211,43 @@ graph TD
         <h2>III. The external runner</h2>
         <p>
           <code>~/.skadi/profiles/&lt;profile&gt;/subagent-runner.md</code>
-          names a CLI a session hands delegated work to instead of spawning
-          an Agent-tool subagent, for the profile named by
-          <code>SKADI_PROFILE</code> — which the installer stamps into each
-          root's <code>settings.json</code>. Its first line is the runner's
-          non-interactive command template (prompt on stdin,
-          <code>{model}</code> standing in for the slug); the lines after map
-          the delegation roster's <code>mechanical=</code> /
-          <code>default=</code> / <code>strong=</code> tiers onto that
-          runner's own models. So a work profile may dispatch through Codex
-          while the personal profile keeps to the Agent tool.
+          lists the outside AI tools a session hands delegated work to before
+          it spends its own quota on an Agent-tool subagent, for the profile
+          named by <code>SKADI_PROFILE</code> — which the installer stamps
+          into each root's <code>settings.json</code>. Each tool is one named
+          section, used top to bottom: its command template (prompt on stdin,
+          <code>{model}</code> standing in for the slug), whether it may read
+          or write, the folders it may run in, its quota limits, and the model
+          for each tier of the delegation roster.
+        </p>
+        <p>
+          Before a dispatch the session runs
+          <code>subagent-runner.sh pick</code>, which answers with the first
+          tool that may work in this folder and has quota to spare, or with
+          the built-in subagent and the reason each tool was passed over.
+          Codex's use is read from its own session logs, for the 5-hour and
+          the weekly window. A tool whose quota cannot be read takes only
+          small read-only jobs. When a session starts a built-in subagent
+          without asking, <code>runner-first-guard.py</code> denies it and
+          names the command to run; a brief that states why it must stay
+          built-in passes.
         </p>
         <p>
           The file's absence means the question was never asked; the literal
           value <code>none</code> means it was asked and declined.
           <code>install.sh</code> never writes this file itself — it only
-          prints a hint for a profile left unset — because which runner a
-          profile uses, and whether spare quota stands behind it, is a
+          prints a hint for a profile left unset — because which tools a
+          profile uses, and whether spare quota stands behind them, is a
           choice about that profile and that machine, not a fact the config
-          can know on its own.
+          can know on its own. A file that cannot be read exactly counts as no
+          tool at all.
         </p>
         <p>
-          A <code>readonly=</code> line names a second CLI for review and
-          search only, such as a <code>claude -p</code> on the work account
-          with nothing but its read tools.
-        </p>
-        <p>
-          A <code>scope=work</code> line holds the file, whichever CLI it
-          names, to the machine's declared work root
-          (<code>hooks/work-root.sh</code>). Outside it, or while no root is
-          declared, <code>show</code> answers <code>none</code>. So a personal
-          profile may borrow a company account for work only. A session
-          that types the CLI itself from elsewhere is denied by
-          <code>company-account-guard.py</code>, which reads the command's text
-          and so misses a call inside a script. What you type in a terminal is
-          never touched.
+          A <code>folders</code> line lets a personal profile borrow a company
+          account for work only. A session that types that CLI itself from
+          elsewhere is denied by <code>company-account-guard.py</code>, which
+          reads the command's text and so misses a call inside a script. What
+          you type in a terminal is never touched.
         </p>
 
         <h2>IV. Profiles and <code>roots.tsv</code></h2>
@@ -311,28 +313,25 @@ graph TD
         <h2>III. 外部 runner</h2>
         <p>
           <code>~/.skadi/profiles/&lt;profile&gt;/subagent-runner.md</code>
-          記錄一個 session 拿去外包工作、而不是自己生一個 Agent-tool
-          subagent 的 CLI，profile 取自 <code>SKADI_PROFILE</code>——
-          由 installer 寫進每個 root 自己的 <code>settings.json</code>。第一行是這個 runner 的非互動指令樣板（prompt 走 stdin，
-          <code>{model}</code> 代表 model slug）；之後幾行把 delegation
-          roster 的 <code>mechanical=</code>／<code>default=</code>／
-          <code>strong=</code> 三個分級對應到那個 runner 自己的 model。所以 work profile 可以走 Codex 外包，personal profile 則仍然用 Agent tool。
+          列出這台機器上可用的其他 AI 工具。session 要外包工作時先用它們，最後才用自己的額度開
+          Agent-tool subagent。profile 取自 <code>SKADI_PROFILE</code>，由 installer 寫進每個
+          root 自己的 <code>settings.json</code>。每個工具是一個自行命名的區段，由上到下就是使用順序；裡面寫指令樣板（prompt 走 stdin，<code>{model}</code> 代表 model slug）、能讀還是能寫、可用的資料夾、額度上限，以及 delegation roster 各分級對應的 model。
         </p>
         <p>
-          這個檔案不存在，代表從沒被問過；內容寫死是 <code>none</code>，代表問過但被拒絕了。<code>install.sh</code> 本身從不寫這個檔案——只會替還沒設定的 profile 印出提示——因為某個 profile
-          該用哪個 runner、背後是否還有餘裕的額度，是關於那個 profile
-          與那台機器的選擇，不是設定檔自己能知道的事實。
+          派工前，session 會執行 <code>subagent-runner.sh pick</code>。它回答第一個能在這個資料夾使用、而且額度足夠的工具；都不行時回答用內建 subagent，並列出每個工具沒被選上的原因。Codex
+          的用量讀自它自己的 session 紀錄，5 小時與每週額度都算。讀不到額度的工具只接小型的唯讀工作。
+          session 若沒問就直接開內建 subagent，<code>runner-first-guard.py</code>
+          會擋下並寫出該用的指令；派工內容寫明必須用內建的理由，就會放行。
         </p>
         <p>
-          <code>readonly=</code> 這一行可以再指定一個 CLI，只用來 review
-          和搜尋，例如用工作帳號執行、只開放讀取工具的 <code>claude -p</code>。
+          這個檔案不存在，代表從沒被問過；內容是 <code>none</code>，代表問過但被拒絕了。<code>install.sh</code>
+          本身從不寫這個檔案，只會替還沒設定的 profile 印出提示，因為某個 profile
+          該用哪些工具、背後是否還有餘裕的額度，是關於那個 profile
+          與那台機器的選擇，不是設定檔自己能知道的事實。檔案只要有一處讀不懂，就當作沒有任何工具。
         </p>
         <p>
-          檔案裡加上一行 <code>scope=work</code>，不論寫的是哪個 CLI，都只在這台機器宣告的
-          work root（<code>hooks/work-root.sh</code>）底下有效。在範圍之外，或還沒宣告
-          work root 時，<code>show</code> 一律回答 <code>none</code>。這樣 personal
-          profile 就能只在工作時借用公司帳號。session
-          若在其他地方直接輸入 CLI，會被 <code>company-account-guard.py</code>
+          <code>folders</code> 這一行讓 personal profile 只在工作時借用公司帳號。session
+          若在其他地方直接輸入那個 CLI，會被 <code>company-account-guard.py</code>
           擋下；它只看指令文字，包在 script 裡的呼叫抓不到。你自己在 terminal 輸入的指令不受影響。
         </p>
 
