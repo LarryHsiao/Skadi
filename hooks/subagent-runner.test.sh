@@ -93,6 +93,12 @@ rmdir "$DECLARED"; printf '%s\n' "$ROOT" > "$DECLARED"
 
 # shellcheck disable=SC2016 # the template keeps its $HOME literal
 claude_work='CLAUDE_CONFIG_DIR=$HOME/.claude-work claude -p --model {model}'
+both="$unscoped
+readonly=$claude_work"
+printf '%s\nscope=work\n' "$both" > "$FILE"
+check "scoped: the readonly runner is shown and withheld with the first" "$both|none" \
+  "$(show_in "$ROOT/app")|$(show_in "$OUTSIDE")"
+
 printf 'scope=work\n%s\n' "$claude_work" > "$FILE"
 check "scoped: a claude-work runner is held to the same root" "$claude_work|none" \
   "$(show_in "$ROOT/app")|$(show_in "$OUTSIDE")"

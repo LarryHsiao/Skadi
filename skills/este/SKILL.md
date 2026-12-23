@@ -103,8 +103,8 @@ own once rendered.
   when a reviewer started within it: a subagent that filed its own
   `Compliance Review: PASS|FAIL`, or one briefed for a read-only review (the
   brief names both *read-only* and *review* or *audit*) that reported back —
-  or a review the main thread handed to the profile's `codex exec` runner
-  that came back clean (`_segment_reviewed`). Neither the verdict line's
+  or a review the main thread handed to the profile's external runner
+  (`codex exec` or `claude -p`) that came back clean (`_segment_reviewed`). Neither the verdict line's
   format nor the main thread's closing marker is weighed: until 2026-11-26
   the row required both, and 144 segments whose reviewer reported
   `VERDICT: PASS` or `PASS 1 — SPEC COMPLIANCE` scored a miss for the format

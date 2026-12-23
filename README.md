@@ -221,6 +221,8 @@ only for work. `install.sh` never writes it — it prints a hint per unset
 profile — and the first session there that wants a subagent asks once.
 `SKADI_PROFILE=<profile> hooks/subagent-runner.sh init` seeds it from a
 runner found on `PATH`, `init --none` records the refusal, `show` prints it.
+A `readonly=` line adds a second command for review and search, a work
+`claude -p` say; the form is in `docs/workflow/delegation.md`.
 To lend a personal profile a company account for work only, add the line
 `scope=work`: `show` then prints `none` outside the declared work root (below).
 It steers a session that asks; it does not block one that types the CLI itself.

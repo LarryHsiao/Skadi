@@ -230,6 +230,11 @@ graph TD
           can know on its own.
         </p>
         <p>
+          A <code>readonly=</code> line names a second CLI for review and
+          search only, such as a <code>claude -p</code> on the work account
+          with nothing but its read tools.
+        </p>
+        <p>
           A <code>scope=work</code> line holds the file, whichever CLI it
           names, to the machine's declared work root
           (<code>hooks/work-root.sh</code>). Outside it, or while no root is
@@ -311,6 +316,10 @@ graph TD
           這個檔案不存在，代表從沒被問過；內容寫死是 <code>none</code>，代表問過但被拒絕了。<code>install.sh</code> 本身從不寫這個檔案——只會替還沒設定的 profile 印出提示——因為某個 profile
           該用哪個 runner、背後是否還有餘裕的額度，是關於那個 profile
           與那台機器的選擇，不是設定檔自己能知道的事實。
+        </p>
+        <p>
+          <code>readonly=</code> 這一行可以再指定一個 CLI，只用來 review
+          和搜尋，例如用工作帳號執行、只開放讀取工具的 <code>claude -p</code>。
         </p>
         <p>
           檔案裡加上一行 <code>scope=work</code>，不論寫的是哪個 CLI，都只在這台機器宣告的

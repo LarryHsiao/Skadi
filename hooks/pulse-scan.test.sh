@@ -1221,6 +1221,39 @@ PY
 )
 check "post-gate scorer: a command that only mentions codex exec is no runner review" "$expected_runner_mention" "$actual_runner_mention"
 
+# ── 22j · the read-only `claude -p` runner is credited as codex is, and only
+#          when it is the command being run ──
+expected_claude_runner="1/1 1/1 1/0 1/0"
+actual_claude_runner=$(python3 - "$SCAN" "$COMPLIANCE_ENTRY" "$d/claude-runner.jsonl" <<'PY'
+import importlib.util as u, sys, json
+spec = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(spec); spec.loader.exec_module(m)
+entry = json.load(open(sys.argv[2], encoding="utf-8"))
+ASK = " <<'EOF'\nReview the diff below against the spec. Read-only: report, do not fix.\nEOF"
+RUN = "CLAUDE_CONFIG_DIR=$HOME/.claude-work claude -p --safe-mode --tools \"Read,Grep,Glob\" --model sonnet"
+
+def turn(kind, second, content):
+    return {"type": kind, "timestamp": "2026-07-19T15:00:%02dZ" % second, "message": {"content": content}}
+
+def score(command, failed=False):
+    turns = [
+        turn("user", 0, "fix the widget"),
+        turn("assistant", 5, [{"type": "tool_use", "id": "t1", "name": "Edit", "input": {}}]),
+        turn("assistant", 8, [{"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": command}}]),
+        turn("user", 30, [{"type": "tool_result", "tool_use_id": "b1", "is_error": failed, "content": "ok"}]),
+        turn("assistant", 35, [{"type": "text", "text": "Done."}]),
+    ]
+    with open(sys.argv[3], "w", encoding="utf-8") as f:
+        f.write("\n".join(json.dumps(t) for t in turns))
+    a, c, _ = m.score_post_gate(m.read_turns(sys.argv[3]), entry)
+    return "%d/%d" % (a, c)
+
+print(score(RUN + ASK), score("claude --print --model sonnet" + ASK),
+      score(RUN + ASK, failed=True),
+      score("git commit -m \"note: claude -p now runs the read-only review\""))
+PY
+)
+check "post-gate scorer: claude -p is a runner when run, not when it errored or is only named" "$expected_claude_runner" "$actual_claude_runner"
+
 # ── 23 · a <task-notification> harness turn is not a prompt — it opens no run ──
 d=$(tmpdir)
 cat >"$d/tasknotif.jsonl" <<'JSON'

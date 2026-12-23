@@ -1220,9 +1220,10 @@ _READ_ONLY_RE = re.compile(r"read[- ]only", re.I)
 _REVIEW_ASK_RE = re.compile(r"\b(?:review|audit)", re.I)
 
 # The external runner a profile may hand subagent work to instead of the Agent
-# tool. codex is the one hooks/subagent-runner.sh knows (write_runner); a new
-# runner adds its command here, or its reviews read as never run.
-_RUNNER_RE = re.compile(r"\bcodex\s+exec\b")
+# tool: codex, and `claude -p` for a `readonly=` line (docs/workflow/
+# delegation.md). A new runner adds its command here, or its reviews read as
+# never run.
+_RUNNER_RE = re.compile(r"\b(?:codex\s+exec|claude\s+(?:-p|--print))\b")
 
 
 def _briefs_review(text):
@@ -1266,7 +1267,7 @@ def _runner_reviewed(seg, i):
     transcript beside the session — its brief is the command's own text, a
     heredoc on stdin — so the main thread's Bash call is its only trace. The
     runner must be the command being run (_check_match, as the verify rows
-    weigh a check): a commit message or a grep that merely names `codex exec`
+    weigh a check): a commit message or a grep that merely names a runner
     beside the words "read-only review" ran no review."""
     turn = seg[i]
     if turn["type"] != "assistant":

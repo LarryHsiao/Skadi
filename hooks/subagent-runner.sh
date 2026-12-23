@@ -17,6 +17,9 @@
 # personal profile lent a company account, whose own projects must not reach it.
 # Every doubt reads as outside: an undeclared or missing root, an unknown scope.
 #
+# A `readonly=` line, written by hand, names a second CLI for review and search
+# (docs/workflow/delegation.md). `show` prints it with the rest.
+#
 # Known runners live in write_runner. Adding one is one case line: the
 # command template (prompt on stdin, `{model}` for the slug) and the tier
 # slugs from docs/workflow/delegation.md's roster.
