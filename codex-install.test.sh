@@ -45,6 +45,10 @@ check "user AGENTS text is preserved" yes "$(grep -qE 'Keep this paragraph' "$CO
 check "one managed AGENTS block is installed" 1 "$(grep -cE '<!-- skadi:start -->' "$CODEX_ROOT/AGENTS.md")"
 check "user hook is preserved" true "$(jq -r '.hooks.SessionEnd[0].hooks[0].command == "/usr/bin/true"' "$CODEX_ROOT/hooks.json")"
 check "Skadi hooks are installed" true "$(jq -r '[.. | strings | select(contains("codex-hook-adapter.sh"))] | length > 0' "$CODEX_ROOT/hooks.json")"
+# A bare .sh path is opened by Windows, not run; the adapter must be launched through bash.
+expected_unlaunched=0
+actual_unlaunched="$(jq '[.. | strings | select(contains("codex-hook-adapter.sh")) | select(startswith("bash ") | not)] | length' "$CODEX_ROOT/hooks.json")"
+check "every Skadi hook command is launched through bash" "$expected_unlaunched" "$actual_unlaunched"
 expected_cleanup=1
 # Matched on the adapter and hook names, not the root's spelling: the installer
 # writes the resolved real path (/private/var on macOS), the test's own root is not.
