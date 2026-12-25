@@ -175,6 +175,23 @@ HOME="$FRESH_HOME" bash "$HERE/install.sh" --all > "$TMP/fresh-two.txt" 2>&1
 expected_silent=no
 check "a second pair silences the hint" "$expected_silent" "$(grep -q 'CLAUDE_CONFIG_DIR' "$TMP/fresh-two.txt" && echo yes || echo no)"
 
+# A Codex root of "-" marks a Claude-only profile: its Claude root installs and
+# no Codex home is made for it. Run from inside the case's home, so a "-" taken
+# for a folder name would land there, where the last check looks for it.
+CLAUDE_ONLY_HOME="$TMP/claude-only"
+mkdir -p "$CLAUDE_ONLY_HOME"
+(cd "$CLAUDE_ONLY_HOME" && HOME="$CLAUDE_ONLY_HOME" bash "$HERE/install.sh" --pair "$CLAUDE_ONLY_HOME/.claude-work" - >/dev/null 2>&1)
+expected_row="work	$CLAUDE_ONLY_HOME/.claude-work	-"
+check "--pair with - records a Claude-only row" "$expected_row" "$(cat "$CLAUDE_ONLY_HOME/.skadi/install/roots.tsv" 2>/dev/null)"
+expected_installed=yes
+check "a Claude-only pair installs its Claude root" "$expected_installed" "$([ -d "$CLAUDE_ONLY_HOME/.claude-work/hooks" ] && echo yes || echo no)"
+(cd "$CLAUDE_ONLY_HOME" && HOME="$CLAUDE_ONLY_HOME" bash "$HERE/install.sh" --all > "$TMP/claude-only-all.txt" 2>&1)
+actual_status=$?
+expected_status=0
+check "--all accepts a Claude-only row" "$expected_status" "$actual_status"
+expected_no_codex=no
+check "--all makes no Codex home for a Claude-only row" "$expected_no_codex" "$(ls -A "$CLAUDE_ONLY_HOME" | grep -qE '^(\.codex|-$)' && echo yes || echo no)"
+
 echo ""
 echo "── $pass passed, $fail failed ──"
 [ "$fail" -eq 0 ]

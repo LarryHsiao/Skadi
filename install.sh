@@ -226,6 +226,13 @@ install_codex() {
   echo "Done: Codex $profile profile at $root"
 }
 
+# A Codex root of "-" marks a Claude-only profile: its Claude root installs and
+# nothing is installed for Codex.
+NO_CODEX="-"
+install_codex_pair() { # profile codex-root
+  [ "$2" = "$NO_CODEX" ] || SKADI_PROFILE_OVERRIDE="$1" "$REPO/install.sh" --codex "$2"
+}
+
 # Printed at the close of an `--all` run while a single pair stands — the one
 # moment the user has no second profile yet and may not know one is on offer.
 # It falls silent as soon as a second row is registered, so a machine that
@@ -283,7 +290,7 @@ case "$MODE" in
   pair)
     pair_profile="$(profile_for_root "$PAIR_CLAUDE")"
     SKADI_PROFILE_OVERRIDE="$pair_profile" "$REPO/install.sh" --claude "$PAIR_CLAUDE"
-    SKADI_PROFILE_OVERRIDE="$pair_profile" "$REPO/install.sh" --codex "$PAIR_CODEX"
+    install_codex_pair "$pair_profile" "$PAIR_CODEX"
     record_pair "$PAIR_CLAUDE" "$PAIR_CODEX"
     exit 0
     ;;
@@ -305,7 +312,7 @@ case "$MODE" in
     fi
     while IFS=$'\t' read -r _profile claude_root codex_root; do
       SKADI_PROFILE_OVERRIDE="$_profile" "$REPO/install.sh" --claude "$claude_root"
-      SKADI_PROFILE_OVERRIDE="$_profile" "$REPO/install.sh" --codex "$codex_root"
+      install_codex_pair "$_profile" "$codex_root"
     done < "$registry"
     # Every row is three fields by the check above, so a line is a pair.
     if [ "$(wc -l < "$registry" | tr -d ' ')" -le 1 ]; then
