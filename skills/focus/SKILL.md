@@ -7,8 +7,8 @@ stage: desk
 
 # Focus Timer
 
-State file: `~/.claude/.pomodoro_state`
-Notified flag: `~/.claude/.pomodoro_notified`
+State file: `~/.skadi/pomodoro_state`
+Notified flag: `~/.skadi/pomodoro_notified`
 
 ## Parse the argument
 
@@ -23,9 +23,9 @@ Notified flag: `~/.claude/.pomodoro_notified`
 Delete the notified flag, then write the state file:
 
 ```bash
-rm -f ~/.claude/.pomodoro_notified
+rm -f ~/.skadi/pomodoro_notified
 printf 'START_TIME=%s\nDURATION=%s\nTYPE=%s\n' "$(date +%s)" "<seconds>" "<type>" \
-  > ~/.claude/.pomodoro_state
+  > ~/.skadi/pomodoro_state
 ```
 
 Durations and types:
@@ -40,7 +40,7 @@ Confirm to the user: "Focus timer started — 25 min" (or appropriate label).
 ## Stopping
 
 ```bash
-rm -f ~/.claude/.pomodoro_state ~/.claude/.pomodoro_notified
+rm -f ~/.skadi/pomodoro_state ~/.skadi/pomodoro_notified
 ```
 
 Confirm: "Focus timer stopped."
@@ -50,7 +50,7 @@ Confirm: "Focus timer stopped."
 Read the state file, source it, compute remaining:
 
 ```bash
-source ~/.claude/.pomodoro_state
+source ~/.skadi/pomodoro_state
 remaining=$(( DURATION - ($(date +%s) - START_TIME) ))
 ```
 

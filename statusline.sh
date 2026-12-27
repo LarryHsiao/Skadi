@@ -806,7 +806,7 @@ HENNETH_DIR="${HENNETH_DIR:-$HOME/.skadi/henneth}"
 # profile's — hardcoded that way in its skill, its server, and board-galadriel.sh
 # alike, so this reads the same path under the same seam rather than forking a
 # third opinion about where the mirror lives.
-GALADRIEL_DIR="${GALADRIEL_DIR:-$HOME/.claude/galadriel}"
+GALADRIEL_DIR="${GALADRIEL_DIR:-$HOME/.skadi/galadriel}"
 SKILLS_CHEATSHEET="skills-cheatsheet.html"
 PLAN_DASHBOARD="plan-dashboard.html"
 

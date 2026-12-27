@@ -6,7 +6,7 @@ Usage: galadriel-server.py <galadriel-root> <port>
 Serves the galadriel root, where each project is a subfolder holding its rendered
 `plan-dashboard.html` and a `source` file naming the plans folder it came from:
 
-    ~/.claude/galadriel/
+    ~/.skadi/galadriel/
       skadi/plan-dashboard.html
       skadi/source              -> /Users/…/skadi/docs/plans
 

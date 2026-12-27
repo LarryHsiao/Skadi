@@ -95,7 +95,7 @@ print(wanted[0] if wanted else "")
 BACKUP="$(mktemp)"
 ACCOUNT_ROOT="$(mktemp -d)"
 WINDOW_DIR="$(mktemp -d)"   # stands in for ~/.skadi/henneth
-PLAN_DIR="$(mktemp -d)"     # stands in for ~/.claude/galadriel
+PLAN_DIR="$(mktemp -d)"     # stands in for ~/.skadi/galadriel
 BAR_ROOT="$(mktemp -d)"     # status directory, registry and logins for section 4
 NO_CURL="$BAR_ROOT/bin"     # a curl that always fails, for the no-weather case
 mkdir -p "$NO_CURL"; printf '#!/bin/sh\nexit 1\n' > "$NO_CURL/curl"; chmod +x "$NO_CURL/curl"

@@ -16,7 +16,7 @@ from pathlib import Path
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"}
 HTML_EXTS = {".html", ".htm"}
 ARTIFACT_EXTS = IMAGE_EXTS | HTML_EXTS
-HENNETH = Path.home() / ".claude" / "previews" / "henneth"
+HENNETH = Path.home() / ".skadi" / "henneth"
 GROUP_LEN = 6
 
 

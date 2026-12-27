@@ -102,10 +102,12 @@ actual_other="$(which_claude_md "$TMP/other/.claude/CLAUDE.md")"
 check "a CLAUDE.md that matches another repo file is kept" "$expected_other" "$actual_other"
 
 # ── 3 · the profile root itself always carries the full rules ──
+# "Full" for a profile root is the repo's text with its paths naming that root.
 expected_profile="full"
 mkdir -p "$TMP/profile/.claude-personal"
 run_install "$TMP/profile" "$TMP/profile/.claude-personal"
-actual_profile="$(which_claude_md "$TMP/profile/.claude-personal/CLAUDE.md")"
+actual_profile="$(sed -E "s#~/\.claude/(hooks|skills|docs|output-styles|statusline\.sh|settings\.json|CLAUDE\.md)#~/.claude-personal/\1#g" "$FULL" \
+  | cmp -s - "$TMP/profile/.claude-personal/CLAUDE.md" && echo full || echo other)"
 check "profile root takes the full CLAUDE.md" "$expected_profile" "$actual_profile"
 
 # ── 4 · a plugin-owned skills/synced file survives the skills prune ──
@@ -149,7 +151,8 @@ check "invalid settings are untouched, warned about, and the install completes" 
 # ── 8 · a profile with no overlay gets settings.json exactly as rendered ──
 # Case 3 installed that root with no overlay file beside its profile.
 REPO_ROOT="$(git -C "$HERE" rev-parse --show-toplevel 2>/dev/null || echo "$HERE")"
-expected_plain="$(sed -e "s|{{SKADI_ROOT}}|$REPO_ROOT|g" -e "s|{{SKADI_PROFILE}}|personal|g" "$HERE/settings.json")"
+expected_plain="$(sed -e "s|{{SKADI_ROOT}}|$REPO_ROOT|g" -e "s|{{SKADI_PROFILE}}|personal|g" \
+  -e "s|~/\.claude/|~/.claude-personal/|g" "$HERE/settings.json")"
 actual_plain="$(cat "$TMP/profile/.claude-personal/settings.json")"
 check "no overlay leaves settings.json as rendered" "$expected_plain" "$actual_plain"
 
@@ -210,7 +213,88 @@ HOME="$TMP/rootless" bash "$HERE/hooks/work-root.sh" set "$TMP/rootless/work" >/
 check "install names an undeclared work root, never writes it, and is silent once declared" \
   "$expected_hints" "$undeclared_hints:$seeded:$(work_root_hints "$TMP/rootless")"
 
-# ── 13 · the clone's own settings are as they were ──
+# ── 13 · a profile root's installed files name their own root ──
+# Case 3 installed that root. Data folders (galadriel and the like) are not
+# installed files, so their paths are not counted here.
+installed_paths='(~|\$HOME|\$\{HOME\})/\.claude/(hooks|skills|docs|output-styles|statusline\.sh|settings\.json|CLAUDE\.md)'
+default_refs() { # root
+  grep -rIE "$installed_paths" "$1" 2>/dev/null | wc -l | tr -d ' '
+}
+expected_own_root="0:yes:yes"
+in_settings="$(grep -qF '~/.claude-personal/hooks/' "$TMP/profile/.claude-personal/settings.json" && echo yes || echo no)"
+in_skills="$(grep -rqF '~/.claude-personal/hooks/' "$TMP/profile/.claude-personal/skills" && echo yes || echo no)"
+check "a profile root's installed files name their own root" \
+  "$expected_own_root" "$(default_refs "$TMP/profile/.claude-personal"):$in_settings:$in_skills"
+
+# ── 14 · the default root keeps the paths as the repo writes them ──
+expected_default_kept="yes"
+actual_default_kept="$(grep -qF '~/.claude/hooks/' "$TMP/alone/.claude/settings.json" && echo yes || echo no)"
+check "the default root keeps ~/.claude/ paths" "$expected_default_kept" "$actual_default_kept"
+
+# ── 15 · a second run over a rewritten root changes nothing ──
+expected_rewrites="0"
+actual_rewrites="$(HOME="$TMP/profile" SKADI_LOCAL_SETTINGS="$TMP/profile/settings.local.json" \
+  bash "$INSTALL" "$TMP/profile/.claude-personal" 2>/dev/null | grep -cE '^(installed|pruned):' || true)"
+check "a second run over a profile root installs nothing" "$expected_rewrites" "$actual_rewrites"
+
+# ── 16 · a default root reached through a link is still the default root ──
+# Windows without symlink rights copies instead of linking; the case is then skipped.
+mkdir -p "$TMP/linked/real-claude"
+if MSYS=winsymlinks:nativestrict ln -s "$TMP/linked/real-claude" "$TMP/linked/.claude" 2>/dev/null; then
+  run_install "$TMP/linked" "$TMP/linked/.claude"
+  expected_linked="yes"
+  actual_linked="$(grep -qF '~/.claude/hooks/' "$TMP/linked/.claude/settings.json" && echo yes || echo no)"
+  check "a linked default root keeps ~/.claude/ paths" "$expected_linked" "$actual_linked"
+else
+  echo "  skip · a linked default root — this machine cannot make a symlink"
+fi
+
+# ── 17 · a root outside HOME is named by its absolute path, overlay included ──
+mkdir -p "$TMP/outside/home/.skadi/profiles/work" "$TMP/outside/elsewhere/.claude-work"
+cat > "$TMP/outside/home/.skadi/profiles/work/settings.overlay.json" <<'EOF'
+{ "otelHeadersHelper": "~/.claude/hooks/from-overlay.sh" }
+EOF
+run_install "$TMP/outside/home" "$TMP/outside/elsewhere/.claude-work"
+outside_root="$TMP/outside/elsewhere/.claude-work"
+command -v cygpath >/dev/null 2>&1 && outside_root="$(cygpath -m "$outside_root")"
+expected_outside="$outside_root/hooks/from-overlay.sh:0"
+actual_outside="$(setting "$TMP/outside/elsewhere/.claude-work/settings.json" 'd["otelHeadersHelper"]'):$(default_refs "$TMP/outside/elsewhere/.claude-work")"
+check "a root outside HOME gets absolute paths, in the overlay too" "$expected_outside" "$actual_outside"
+
+# ── 18 · a root whose name would break a hook command is refused ──
+expected_refused="stopped:1"
+mkdir -p "$TMP/spaced/.claude with space"
+if HOME="$TMP/spaced" SKADI_LOCAL_SETTINGS="$TMP/spaced/settings.local.json" \
+  bash "$INSTALL" "$TMP/spaced/.claude with space" >/dev/null 2>"$TMP/spaced/stderr"; then
+  refused="completed"
+else
+  refused="stopped"
+fi
+check "a root with a space is refused and named" \
+  "$expected_refused" "$refused:$(grep -c '^cannot rewrite paths' "$TMP/spaced/stderr" || true)"
+
+# ── 19 · the repo never names one profile's installed files ──
+# A profile path written into the source would reach every root unrewritten.
+expected_profile_paths="0"
+actual_profile_paths="$(git -C "$HERE" grep -IE '(~|\$HOME|\$\{HOME\})/\.claude-(personal|work)/(hooks|skills|docs|output-styles|statusline\.sh)' \
+  -- skills docs output-styles settings.json CLAUDE.md | wc -l | tr -d ' ')"
+check "no rule, skill or setting names a profile's own installed files" "$expected_profile_paths" "$actual_profile_paths"
+
+# ── 20 · nothing keeps its data under the default root ──
+# ~/.claude is one root among several and may be deleted; data belongs in ~/.skadi.
+expected_data_paths="0"
+# Matches the ~/ form and the joined forms, quoted either way.
+data_path='\.claude["'\'']? *[/,] *["'\'']?(galadriel|previews|\.pomodoro)'
+actual_data_paths="$(git -C "$HERE" grep -IE "$data_path" \
+  -- hooks skills docs output-styles codex statusline.sh settings.json CLAUDE.md ':!docs/plans' | wc -l | tr -d ' ')"
+check "no installable file keeps data under the default root" "$expected_data_paths" "$actual_data_paths"
+expected_spellings="5"
+actual_spellings="$(printf '%s\n' '~/.claude/galadriel' 'Path.home() / ".claude" / "galadriel"' \
+  "os.path.join(home, '.claude', 'previews')" '$HOME/.claude/.pomodoro_state' 'root / ".claude"/"previews"' \
+  | grep -cE "$data_path")"
+check "the data-path guard reads every spelling" "$expected_spellings" "$actual_spellings"
+
+# ── 21 · the clone's own settings are as they were ──
 check "the real settings.local.json is unchanged" "$expected_real" "$(real_digest)"
 
 echo ""
