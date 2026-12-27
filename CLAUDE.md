@@ -6,7 +6,7 @@ This repository tracks my personal Claude Code setup: global instructions, setti
 
 Each tracked path is described in `README.md`'s *What's Inside* table, which `session-readme.sh` injects at session start. Below is only what that table does not carry.
 
-**This repo is the source of truth for the live Claude config.** Every configured install root (see `install.sh`'s registry) is a copy, not a symlink — the same file lands in each byte-for-byte, so reading these instructions from a live copy looks identical to reading them from the source itself. Edits to any copy are silently overwritten on the next install run. Any change to the live config must be made in this repo first, then propagated by invoking the `/install` skill. Never edit a configured root directly — not even the one that happened to supply this file to the current session.
+**This repo is the source of truth for the live Claude config.** Every configured install root (see `install.sh`'s registry) is a copy, not a symlink. The one difference: in a root other than `~/.claude`, `install.sh` rewrites `~/.claude/…` paths to installed files so they name that root. Otherwise a live copy reads the same as the source. Edits to any copy are silently overwritten on the next install run. Any change to the live config must be made in this repo first, then propagated by invoking the `/install` skill. Never edit a configured root directly — not even the one that happened to supply this file to the current session.
 
 When unsure whether the directory you stand in is this repo or a copy, check `~/.skadi/protected_repos.md` for the real path.
 

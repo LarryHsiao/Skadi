@@ -67,10 +67,10 @@ other's mirror:
 
 ```bash
 PROJ=<project>
-DEST=~/.claude/galadriel/$PROJ/plan-dashboard.html
+DEST=~/.skadi/galadriel/$PROJ/plan-dashboard.html
 mkdir -p "$(dirname "$DEST")"
 ~/.claude/hooks/galadriel-render.py <plans-folder> "$DEST"
-printf '%s' <plans-folder> > ~/.claude/galadriel/$PROJ/source
+printf '%s' <plans-folder> > ~/.skadi/galadriel/$PROJ/source
 ```
 
 `<project>` is the plans folder's repository name — the basename of
@@ -93,7 +93,7 @@ One server serves every project's mirror, exactly as one Henneth window serves
 every artifact. Whichever session runs `/galadriel` first boots it; the rest reuse
 it.
 
-**Reuse before booting.** Read `~/.claude/galadriel/.galadriel-port`. If it names a
+**Reuse before booting.** Read `~/.skadi/galadriel/.galadriel-port`. If it names a
 port that answers a quick GET to `http://localhost:<port>/index.json`, the server
 is already up — print the URL and launch nothing. A lockfile alone proves nothing:
 a killed server leaves its port file behind.
@@ -103,7 +103,7 @@ port is fixed at **10002** (override with `GALADRIEL_PORT`) so the URL never
 drifts across restarts:
 
 ```bash
-~/.claude/hooks/galadriel-server.py ~/.claude/galadriel "${GALADRIEL_PORT:-10002}"
+~/.claude/hooks/galadriel-server.py ~/.skadi/galadriel "${GALADRIEL_PORT:-10002}"
 ```
 
 It records its own port in `.galadriel-port` on boot. If the port is already

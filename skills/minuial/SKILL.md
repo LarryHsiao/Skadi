@@ -84,7 +84,7 @@ to report; nothing was forged or posted.
 
 - **Read-only against your repos.** Henneth boots a server, Board serves and
   refreshes from Jira/YouTrack and BigQuery, Estë reads transcripts, Galadriel
-  renders into `~/.claude/galadriel/`, Halbarad reads Outlook, Teams and Jira and
+  renders into `~/.skadi/galadriel/`, Halbarad reads Outlook, Teams and Jira and
   writes only its own cursors, stored lists and the board's mail row. Minuial
   opens no PR, posts no comment, changes no ticket. The one write that could
   reach a project tree — `/galadriel` seeding `docs/plans/example.md` where no

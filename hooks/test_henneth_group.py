@@ -12,6 +12,14 @@ HERE = Path(__file__).resolve().parent
 _spec = importlib.util.spec_from_file_location("henneth_group", HERE / "henneth-group.py")
 hook = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(hook)
+# Read before any test swaps the folder for a temporary one.
+SERVED_DIR = hook.HENNETH
+
+
+class HennethFolderTest(unittest.TestCase):
+    def test_the_hook_watches_the_folder_the_window_serves(self):
+        expected = Path.home() / ".skadi" / "henneth"
+        self.assertEqual(expected, SERVED_DIR)
 
 
 class SidecarForTest(unittest.TestCase):

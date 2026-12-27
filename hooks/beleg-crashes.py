@@ -239,7 +239,7 @@ def collect(project, bundle, platform, account):
     return [issue_from_row(r, latest) for r in rows]
 
 
-HENNETH = Path.home() / ".claude" / "previews" / "henneth"
+HENNETH = Path.home() / ".skadi" / "henneth"
 TOP_N = 12
 
 

@@ -14,6 +14,12 @@ _spec.loader.exec_module(beleg)
 TODAY = date(2026, 8, 4)
 
 
+class HennethFolderTest(unittest.TestCase):
+    def test_the_page_lands_in_the_folder_the_window_serves(self):
+        expected = Path.home() / ".skadi" / "henneth"
+        self.assertEqual(expected, beleg.HENNETH)
+
+
 def issue(**over):
     """A middling issue; each test bends one signal so the effect is isolated."""
     base = {

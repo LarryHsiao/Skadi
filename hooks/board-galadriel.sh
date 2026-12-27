@@ -15,7 +15,7 @@
 set -euo pipefail
 
 BOARD_DIR="${BOARD_DIR:-$HOME/.skadi/board}"
-GALADRIEL_DIR="${GALADRIEL_DIR:-$HOME/.claude/galadriel}"
+GALADRIEL_DIR="${GALADRIEL_DIR:-$HOME/.skadi/galadriel}"
 PORT_FILE="$GALADRIEL_DIR/.galadriel-port"
 
 # A local probe gives up after this long. A port nothing listens on may drop

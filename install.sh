@@ -78,6 +78,62 @@ hash_tree() {
   done < <(find "$@" -name '.*' -prune -o -type f -print0 | xargs -0 -r md5sum)
 }
 
+# The repo writes paths to installed files as ~/.claude/… . Any other root gets
+# them rewritten to itself, so its sessions run its own hooks and skills. Only
+# the installed artifacts are named here: data folders under ~/.claude are
+# shared by every root and keep their path.
+INSTALLED_PATHS='(~|\$HOME|\$\{HOME\})/\.claude/(hooks|skills|docs|output-styles|statusline\.sh|settings\.json|CLAUDE\.md)'
+# The sed program for this root; empty for ~/.claude, which needs none.
+PATH_REWRITE=""
+# Where install_file reads from: the repo, or a rewritten copy of it.
+SOURCE="$REPO"
+STAGE=""
+
+plan_path_rewrite() { # claude-root
+  local root home name prefix
+  # -ef compares the folders themselves, so a linked ~/.claude still matches.
+  if [ "$1" -ef "$HOME/.claude" ]; then
+    return 0
+  fi
+  root="$(cd "$1" && pwd -P)"
+  home="$(cd "$HOME" && pwd -P)"
+  if [ "${root#"$home"/}" != "$root" ]; then
+    name="${root#"$home"/}"
+    prefix="\\1/$name"
+  else
+    # Outside home there is no ~ form; Windows programs need the C:/ spelling.
+    command -v cygpath >/dev/null 2>&1 && root="$(cygpath -m "$root")"
+    name="$root"
+    prefix="$root"
+  fi
+  # The name lands unquoted in hook commands and inside a sed program.
+  case "$name" in
+    *[!A-Za-z0-9._/:~-]*)
+      echo "cannot rewrite paths for $1: its name holds a space or a symbol" >&2
+      exit 2
+      ;;
+  esac
+  PATH_REWRITE="s#$INSTALLED_PATHS#$prefix/\\2#g"
+}
+
+# Copy the installable tree aside and rewrite it there, leaving the repo as is.
+stage_source() {
+  local part
+  STAGE="$(mktemp -d)"
+  trap 'rm -rf "$STAGE"' EXIT
+  for part in hooks skills docs output-styles CLAUDE.md statusline.sh; do
+    if [ -e "$REPO/$part" ]; then
+      cp -a "$REPO/$part" "$STAGE/$part"
+    fi
+  done
+  # --null and -i with a suffix are the spellings GNU and BSD tools share.
+  # grep answers 1 for "no match"; anything above that is a real failure.
+  { grep -rIlE --null "$INSTALLED_PATHS" "$STAGE" || [ "$?" -eq 1 ]; } \
+    | xargs -0 -r sed -i.skadibak -E "$PATH_REWRITE"
+  find "$STAGE" -name '*.skadibak' -delete
+  SOURCE="$STAGE"
+}
+
 install_file() {
   local src="$1"
   local dst="$2"
@@ -129,6 +185,11 @@ install_settings() {
   if [ -f "$overlay" ]; then
     rendered=$(printf '%s' "$rendered" | python3 "$REPO/hooks/settings-overlay.py" "$overlay")
     echo "overlay:        $overlay"
+  fi
+
+  # After the merge, so a path written in an overlay follows the root too.
+  if [ -n "$PATH_REWRITE" ]; then
+    rendered=$(printf '%s' "$rendered" | sed -E "$PATH_REWRITE")
   fi
 
   if [ -e "$dst" ] && [ "$(cat "$dst")" = "$rendered" ]; then
@@ -329,11 +390,16 @@ esac
 # A first-time profile may not have been launched by Claude Code yet.
 mkdir -p "$CLAUDE_DIR"
 
+plan_path_rewrite "$CLAUDE_DIR"
+if [ -n "$PATH_REWRITE" ]; then
+  stage_source
+fi
+
 # Digest both trees up front — every install_file below reads these maps.
 # settings.json is absent: install_settings compares the rendered text instead.
 hash_tree SRC_MD5 \
-  "$REPO/hooks" "$REPO/skills" "$REPO/docs" "$REPO/output-styles" \
-  "$REPO/CLAUDE.md" "$REPO/statusline.sh" \
+  "$SOURCE/hooks" "$SOURCE/skills" "$SOURCE/docs" "$SOURCE/output-styles" \
+  "$SOURCE/CLAUDE.md" "$SOURCE/statusline.sh" \
   "$REPO/previews/henneth/skadi-theme.css"
 
 live=()
@@ -373,7 +439,7 @@ if [ "$CLAUDE_DIR" = "$HOME/.claude" ] && compgen -G "$HOME/.claude-*/" >/dev/nu
     echo "removed:        $CLAUDE_DIR/CLAUDE.md (a profile root carries the rules)"
   fi
 else
-  install_file "$REPO/CLAUDE.md" "$CLAUDE_DIR/CLAUDE.md"
+  install_file "$SOURCE/CLAUDE.md" "$CLAUDE_DIR/CLAUDE.md"
   # A session inside this clone loads the repo's CLAUDE.md and the installed copy
   # of it, the same rules twice. Name each full copy in the clone's git-ignored
   # local settings, so only the repo's loads here; other repos are unaffected.
@@ -387,21 +453,21 @@ fi
 install_settings "$REPO/settings.json" "$CLAUDE_DIR/settings.json"
 
 # Status line script
-install_file "$REPO/statusline.sh" "$CLAUDE_DIR/statusline.sh"
+install_file "$SOURCE/statusline.sh" "$CLAUDE_DIR/statusline.sh"
 
 # Hooks
 mkdir -p "$CLAUDE_DIR/hooks"
-for hook in "$REPO/hooks/"*; do
+for hook in "$SOURCE/hooks/"*; do
   [ -f "$hook" ] || continue
   hook_name="${hook##*/}"
   [[ "$hook_name" == ".gitkeep" ]] && continue
   install_file "$hook" "$CLAUDE_DIR/hooks/$hook_name"
 done
-prune_tree "$REPO/hooks" "$CLAUDE_DIR/hooks"
+prune_tree "$SOURCE/hooks" "$CLAUDE_DIR/hooks"
 
 # Skills
-mirror_dirs "$REPO/skills" "$CLAUDE_DIR/skills"
-for skill in "$REPO/skills/"*; do
+mirror_dirs "$SOURCE/skills" "$CLAUDE_DIR/skills"
+for skill in "$SOURCE/skills/"*; do
   skill_name="${skill##*/}"
   [[ "$skill_name" == ".gitkeep" ]] && continue
   if [ -d "$skill" ]; then
@@ -417,28 +483,28 @@ for skill in "$REPO/skills/"*; do
     install_file "$skill" "$CLAUDE_DIR/skills/$skill_name/SKILL.md"
   fi
 done
-prune_tree "$REPO/skills" "$CLAUDE_DIR/skills" "synced"
+prune_tree "$SOURCE/skills" "$CLAUDE_DIR/skills" "synced"
 
 # Docs
-if [ -d "$REPO/docs" ]; then
-  mirror_dirs "$REPO/docs" "$CLAUDE_DIR/docs"
+if [ -d "$SOURCE/docs" ]; then
+  mirror_dirs "$SOURCE/docs" "$CLAUDE_DIR/docs"
   while IFS= read -r -d '' src; do
-    rel="${src#$REPO/docs/}"
+    rel="${src#$SOURCE/docs/}"
     dst="$CLAUDE_DIR/docs/$rel"
     install_file "$src" "$dst"
-  done < <(find "$REPO/docs" -name '.*' -prune -o -type f -print0)
-  prune_tree "$REPO/docs" "$CLAUDE_DIR/docs"
+  done < <(find "$SOURCE/docs" -name '.*' -prune -o -type f -print0)
+  prune_tree "$SOURCE/docs" "$CLAUDE_DIR/docs"
 fi
 
 # Output styles
-if [ -d "$REPO/output-styles" ]; then
-  mirror_dirs "$REPO/output-styles" "$CLAUDE_DIR/output-styles"
+if [ -d "$SOURCE/output-styles" ]; then
+  mirror_dirs "$SOURCE/output-styles" "$CLAUDE_DIR/output-styles"
   while IFS= read -r -d '' src; do
-    rel="${src#$REPO/output-styles/}"
+    rel="${src#$SOURCE/output-styles/}"
     dst="$CLAUDE_DIR/output-styles/$rel"
     install_file "$src" "$dst"
-  done < <(find "$REPO/output-styles" -name '.*' -prune -o -type f -print0)
-  prune_tree "$REPO/output-styles" "$CLAUDE_DIR/output-styles"
+  done < <(find "$SOURCE/output-styles" -name '.*' -prune -o -type f -print0)
+  prune_tree "$SOURCE/output-styles" "$CLAUDE_DIR/output-styles"
 fi
 
 # Preview theme — a single shared stylesheet for Henneth previews to link.

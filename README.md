@@ -34,7 +34,9 @@ changed lifecycle hooks.
 **This repo is the source of truth.** `~/.claude*/` and Skadi-owned files
 under `~/.codex*/` are installed copies. Make changes here first, then
 propagate with `/install` (inside a session) — it walks every registered pair,
-where a bare `./install.sh` syncs only the default one. Codex homes receive
+where a bare `./install.sh` syncs only the default one. The repo writes paths to
+installed files as `~/.claude/…`; a Claude root elsewhere gets them rewritten to
+itself, so each profile runs its own hooks and skills. Codex homes receive
 the same skill tree rendered into Codex's strict frontmatter, `$skill`
 invocations, and hook paths. Paired homes share Skadi routing and preferences
 under `~/.skadi/profiles/`, but never authentication or chat history.

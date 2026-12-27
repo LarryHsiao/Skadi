@@ -146,7 +146,7 @@ what is genuinely read-on-demand.
   inside it. Size what will actually be deleted.
 - **In a skadi-rooted session the always-loaded set is charged twice** — once
   as global instructions from the installed root, once as project instructions
-  from the repo, byte-identical. Any weight measured here is doubled in
+  from the repo, the same but for rewritten paths. Any weight measured here is doubled in
   exactly the sessions that edit these rules. The remedy is not obvious (the
   repo copy is the install source), so this is recorded rather than solved.
 
