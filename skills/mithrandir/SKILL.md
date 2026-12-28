@@ -26,6 +26,7 @@ Where Lindir reads what is written, Mithrandir weighs it. The Grey Pilgrim has w
 /mithrandir branch                 # branch, lore tone (explicit)
 /mithrandir branch --plain         # branch, plain tone
 /mithrandir branch --repo <path>   # branch, weighing the checkout at <path> instead of the cwd
+/mithrandir branch --base <branch> # branch, weighed against <branch> instead of the default base
 /mithrandir <url>                  # read, lore tone
 /mithrandir <url> --plain          # read, plain tone
 /mithrandir branch --deep          # branch, per-file fan-out (depth over breadth)
@@ -56,7 +57,9 @@ The flags `--plain` and `--lore` may appear anywhere after the verb/URL; they ar
 
 The `--deep` flag may also appear anywhere after the verb/URL. It composes with either tone flag (or neither) — it changes the *depth* of the weighing, not the voice — and rides the branch-path and read-path alike (and so the `comment` / `bless` verbs that build on read). See *Deep mode* below.
 
-The `--repo <path>` flag rides the **branch-path only**: it names the checkout to weigh, for a caller whose working directory cannot stand in it (a forge workspace cloned under `$TMPDIR`, which the Bash tool's cwd will not hold). It is the one flag bearing a value: strip `--repo` and the token after it before positional dispatch, so the path is never read as a verb or URL. It composes with every other flag. On any URL path, stop with: *"`--repo` weighs a local checkout; a URL already names its own."* If `<path>` is not a git work tree, stop with: *"`<path>` is no git checkout — Mithrandir has nothing there to weigh."*
+The `--repo <path>` flag rides the **branch-path only**: it names the checkout to weigh, for a caller whose working directory cannot stand in it (a forge workspace cloned under `$TMPDIR`, which the Bash tool's cwd will not hold). It bears a value, as `--base` does: strip `--repo` and the token after it before positional dispatch, so the path is never read as a verb or URL. It composes with every other flag. On any URL path, stop with: *"`--repo` weighs a local checkout; a URL already names its own."* If `<path>` is not a git work tree, stop with: *"`<path>` is no git checkout — Mithrandir has nothing there to weigh."*
+
+The `--base <branch>` flag rides the **branch-path only**: it names the branch to weigh against, for a caller that will merge into something other than the default base (`/celebrant`, `/sirion`, `/argonath --target`). It bears a value: strip `--base` and the token after it before positional dispatch. It composes with every other branch-path flag. On any URL path, stop with: *"`--base` weighs a local branch; a PR or MR already names its own base."*
 
 The `--verify` flag may also appear anywhere after the verb/URL, alongside `--deep` and either tone flag. It changes whether a finding survives a second, adversarial check before it is rendered — not which surface is touched, nor how deep the first read went. See *Verify mode* below.
 
@@ -202,7 +205,16 @@ With `--repo <path>`, every `git` command this path runs — the steps below and
 
 ### 1. Resolve the base
 
-Find the project's default base branch — the first of `master`, `main`, `origin/HEAD` that resolves locally:
+With `--base <branch>`, the base is the first of `<branch>`, `origin/<branch>` that resolves locally:
+
+```bash
+git rev-parse --verify --quiet <branch> \
+  || git rev-parse --verify --quiet origin/<branch>
+```
+
+If neither resolves, stop with: *"Mithrandir cannot find `<branch>` — neither it nor `origin/<branch>` stands in this repo."* Never fall back to the default base: a verdict against the wrong branch reads like a true one.
+
+Without the flag, find the project's default base branch — the first of `master`, `main`, `origin/HEAD` that resolves locally:
 
 ```bash
 git rev-parse --verify --quiet master \
@@ -219,6 +231,8 @@ git rev-parse --abbrev-ref HEAD
 ```
 
 If the current branch matches the resolved base, **or** is one of the literal names `master` or `main`, stop with: *"Nothing to review — you stand on the default branch. Branch off first, then summon Mithrandir."* No diff is captured, no agents weighed.
+
+With `--base`, only a current branch that **is** `<branch>` stops here: standing on `master` or `main` to weigh it against another branch is a fair request.
 
 ### 3. Capture the diff
 
@@ -689,7 +703,7 @@ One short block:
 - `--fix` is the one local write: branch-path only, `Nit` rows only, uncommitted, and never on a `(contested)` row or a file already bearing uncommitted changes. It implies `--verify`, and it refuses `--no-verify` and every URL path.
 - Write-path and bless-path always ask once. No opt-out flag in v1; the gate is unconditional.
 - Branch-path is local-only: no URL, no `comment`, no `bless`, no forge write. Its one write outside chat is the saved `To pass` list (step 5b), kept in Skadi state, not in the repo. If the user wants public counsel on a branch, they must open a PR/MR first and run `comment` (or later `bless`) against the URL.
-- Branch-path refuses to ride on the default branch (`master` / `main` / the resolved base). When the current branch *is* the base, there is nothing to review — stop and say so.
+- Branch-path refuses to ride on the default branch (`master` / `main` / the resolved base; under `--base`, only the named base). When the current branch *is* the base, there is nothing to review — stop and say so.
 - One verdict per axis; one tier overall; one paragraph of reasoning. No bullet swarms.
 - Grounded in the diff — when a flaw is named, name the file (and line where it serves).
 - The bless-path writes only when prior counsel exists. If no `comment`-verb post is found on the PR/MR, the bless-path stops; nothing is posted.
