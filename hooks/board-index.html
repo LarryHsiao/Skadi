@@ -639,6 +639,130 @@
           grid-template-columns: 5rem 4rem 1fr auto;
         }
       }
+      /* The left list (/ulmo) — two columns only while a todo channel stands, so a
+         board without one keeps its full width. Titles are identity text and
+         ellipse; the detail holds them whole and wraps. */
+      .workspace.listed {
+        display: grid;
+        grid-template-columns: 19rem minmax(0, 1fr);
+        gap: 0.8rem;
+        align-items: start;
+      }
+      .workspace.listed > * {
+        min-width: 0;
+      }
+      .tdlist,
+      .tdet {
+        border: 1px solid var(--accent);
+        border-radius: 6px;
+        background: var(--raise);
+      }
+      .tdlist {
+        padding: 0.6rem 0.7rem;
+        font-size: 0.84rem;
+      }
+      .tdlist h2,
+      .tdet h3 {
+        margin: 0;
+        font-size: 1rem;
+        border: 0;
+        padding: 0;
+        overflow-wrap: anywhere;
+      }
+      .tdnote {
+        font-size: 0.74rem;
+        color: var(--accent);
+        overflow-wrap: anywhere;
+      }
+      .tdgrp {
+        display: flex;
+        justify-content: space-between;
+        margin: 0.7rem 0 0.25rem;
+        border-bottom: 1px solid var(--line);
+        font-size: 0.76rem;
+        font-weight: 700;
+        color: var(--accent);
+      }
+      .tditem {
+        display: block;
+        width: 100%;
+        padding: 0.35rem 0.45rem;
+        border: 1px solid transparent;
+        border-radius: 5px;
+        background: none;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+      }
+      button.tditem {
+        cursor: pointer;
+      }
+      .tditem[aria-pressed="true"] {
+        background: var(--panel);
+        border-color: var(--accent);
+      }
+      .tdtitle {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-weight: 600;
+      }
+      .tdtitle .n {
+        font-weight: 400;
+        color: var(--accent);
+      }
+      .tditem.done .tdtitle {
+        text-decoration: line-through;
+        font-weight: 400;
+        color: var(--accent);
+      }
+      .tdmeta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.1rem 0.5rem;
+        font-size: 0.74rem;
+        color: var(--accent);
+      }
+      .tdmeta .maybe {
+        color: var(--red);
+      }
+      .tdet {
+        padding: 0.7rem 0.9rem;
+        margin-bottom: 0.8rem;
+        font-size: 0.88rem;
+      }
+      .tdet p {
+        margin: 0.55rem 0 0;
+        overflow-wrap: anywhere;
+      }
+      .tdlist .tdet {
+        display: none;
+      }
+      @media (max-width: 760px) {
+        .workspace.listed {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .tdlist .tdet {
+          display: block;
+          margin: 0.4rem 0;
+        }
+        #tododetail {
+          display: none;
+        }
+      }
+      /* The list keeps its own scroll, so the detail beside it stays in view. */
+      @media (min-width: 761px) {
+        .tdlist {
+          position: sticky;
+          top: var(--below-header, 0);
+          max-height: calc(100vh - var(--below-header, 0px) - 1rem);
+          overflow-y: auto;
+        }
+        #tododetail {
+          scroll-margin-top: var(--below-header, 0);
+        }
+      }
     </style>
   </head>
   <body>
@@ -668,18 +792,24 @@
         </div>
         <div class="strip" id="strip"></div>
       </div>
-      <div class="attentionband" id="attention"></div>
-      <div class="sweepband" id="sweepruns"></div>
-      <div class="ciband" id="ci"></div>
-      <div class="bento" id="bento">
-        <div class="empty">
-          No ticket channels yet. Run the writer to raise one.
+      <div class="workspace" id="workspace">
+        <aside class="tdlist" id="todo" hidden></aside>
+        <div>
+          <div id="tododetail"></div>
+          <div class="attentionband" id="attention"></div>
+          <div class="sweepband" id="sweepruns"></div>
+          <div class="ciband" id="ci"></div>
+          <div class="bento" id="bento">
+            <div class="empty">
+              No ticket channels yet. Run the writer to raise one.
+            </div>
+          </div>
+          <div class="naryaband" id="narya"></div>
+          <div id="vilya"></div>
+          <div class="sweepband" id="sweeps"></div>
+          <div class="costband" id="cost"></div>
         </div>
       </div>
-      <div class="naryaband" id="narya"></div>
-      <div id="vilya"></div>
-      <div class="sweepband" id="sweeps"></div>
-      <div class="costband" id="cost"></div>
     </div>
 
     <script>
@@ -788,6 +918,7 @@
         );
         const cost = channels.find((c) => c.channel === "cost");
         renderStrip(tickets, growth, sweeps, pulse, stabilityChannels);
+        renderTodo(channels.filter((c) => c.channel === "todo"));
         renderAttention(attention);
         renderSweepRuns(channels.filter((c) => c.channel === "sweeprun"));
         renderCi(channels.find((c) => c.channel === "ci"));
@@ -796,6 +927,125 @@
         renderVilya(channels.find((c) => c.channel === "vilya"));
         renderSweeps(sweeps);
         renderCost(cost);
+      }
+
+      // The left list: what is in hand, written by /ulmo as one channel per
+      // category and joined here for the reader's eyes only.
+      const TODO_GROUPS = [
+        { key: "now", label: "正在處理", most: Infinity },
+        { key: "half", label: "做到一半", most: 8 },
+        { key: "wait", label: "在等", most: Infinity },
+        { key: "next", label: "接下來（可能做的）", most: 5 },
+      ];
+      const TODO_SIZES = ["小", "中", "大"];
+      const TODO_CATEGORIES = { work: "工作", personal: "自己的", unsorted: "沒分類" };
+      const TODO_REFS_SHOWN = 3;
+
+      // Same order as ulmo_list.py's _rank, since two sorted files are joined here.
+      function todoItems(lists) {
+        const size = (i) => TODO_SIZES.indexOf(i.size);
+        const others = (i) => i.group === "wait" && i.ball !== "你"; // who waits on the reader comes first
+        return lists
+          .flatMap((c) => c.items)
+          .sort((a, b) => others(a) - others(b) || b.blocks - a.blocks || size(a) - size(b) || a.at.localeCompare(b.at));
+      }
+
+      // The items on show, in reading order; what a group folds is not among them.
+      function todoShown(lists) {
+        const items = todoItems(lists);
+        return TODO_GROUPS.flatMap((g) => items.filter((i) => i.group === g.key).slice(0, g.most));
+      }
+
+      function todoClock(at) {
+        const d = new Date(at);
+        const two = (n) => String(n).padStart(2, "0");
+        return `${two(d.getMonth() + 1)}/${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+      }
+
+      function todoIdle(at, now) {
+        const days = Math.floor((now - Date.parse(at)) / 86400000);
+        return days < 1 ? "今天" : `${days.toLocaleString("en-US")} 天`;
+      }
+
+      function todoSource(ref) {
+        const log = /^worklog:([^/]+)/.exec(ref);
+        return log ? "worklog " + todoClock(log[1]) : ref.replace(/^git:/, "git ");
+      }
+
+      function todoMeta(i, now) {
+        const maybe = i.maybe_done ? `<span class="maybe">可能已收尾</span>` : "";
+        return `<span class="tdmeta"><span>${esc(i.size)}</span><span>${esc(TODO_CATEGORIES[i.category])}</span><span>放 ${todoIdle(i.at, now)}</span><span>球：${esc(i.ball)}</span>${maybe}</span>`;
+      }
+
+      function todoDetailHtml(i, now) {
+        if (!i) return "";
+        const rest = i.refs.length - TODO_REFS_SHOWN;
+        const sources = i.refs.slice(0, TODO_REFS_SHOWN).map(todoSource).join("、") + (rest > 0 ? `，另 ${rest} 筆` : "");
+        return `<div class="tdet"><h3>${esc(i.number)} ${esc(i.title)}</h3>${todoMeta(i, now)}
+      <p><b>為什麼：</b>${esc(i.why)}</p><p><b>怎麼接著做：</b>${esc(i.next)}</p><p><b>出處：</b>${esc(sources)}</p></div>`;
+      }
+
+      function todoRow(i, picked, now) {
+        const on = i.number === picked;
+        return `<button type="button" class="tditem" data-number="${esc(i.number)}" aria-pressed="${on}"><span class="tdtitle" title="${esc(i.title)}"><span class="n">${esc(i.number)}</span> ${esc(i.title)}</span>${todoMeta(i, now)}</button>${on ? todoDetailHtml(i, now) : ""}`;
+      }
+
+      function todoGroupHtml(group, items, picked, now) {
+        const mine = items.filter((i) => i.group === group.key);
+        if (!mine.length) return "";
+        const folded = mine.slice(group.most);
+        const names = esc(folded.map((i) => `${i.number} ${i.title}`).join("\n"));
+        const more = folded.length ? `<div class="tdnote" title="${names}">還有 ${folded.length} 件</div>` : "";
+        const rows = mine.slice(0, group.most).map((i) => todoRow(i, picked, now)).join("");
+        return `<div class="tdgrp"><span>${group.label}</span><span>${mine.length}</span></div>${rows}${more}`;
+      }
+
+      function todoDoneHtml(lists) {
+        const done = lists.flatMap((c) => c.done).sort((a, b) => b.at.localeCompare(a.at));
+        if (!done.length) return "";
+        const rows = done.map(
+          (d) => `<div class="tditem done"><span class="tdtitle" title="${esc(d.title)}">${esc(d.title)}</span><span class="tdmeta">${esc(d.why)}</span></div>`,
+        );
+        return `<div class="tdgrp"><span>完成（7 天內）</span><span>${done.length}</span></div>${rows.join("")}`;
+      }
+
+      // Idle past 30 days: items that carry a number, then branches no item speaks of.
+      function todoFootHtml(lists, staleOpen) {
+        const idle = lists.flatMap((c) => c.items).filter((i) => i.group === "stale");
+        const stale = idle.map((i) => `${i.number} ${i.title}`).concat(lists.flatMap((c) => c.stale));
+        const merged = lists.reduce((sum, c) => sum + c.merged, 0);
+        const old = stale.length
+          ? `<details class="tdnote" id="todostale"${staleOpen ? " open" : ""}><summary>放很久了 ${stale.length} 件</summary>${stale.map((t) => `<div>${esc(t)}</div>`).join("")}</details>`
+          : "";
+        const clear = merged ? `<div class="tdnote">${merged} 條已合併的分支可以清：<code>/tidy --delete</code></div>` : "";
+        return old || clear ? `<div class="tdgrp"></div>${old}${clear}` : "";
+      }
+
+      function todoListHtml(lists, picked, staleOpen, now) {
+        const items = todoItems(lists);
+        const stamps = lists.map((c) => `${TODO_CATEGORIES[c.category]} ${todoClock(c.updated)}`).join(" · ");
+        const notes = [...new Set(lists.flatMap((c) => c.notes))].map((n) => `<div class="tdnote">${esc(n)}</div>`).join("");
+        const body = items.some((i) => i.group !== "stale")
+          ? TODO_GROUPS.map((g) => todoGroupHtml(g, items, picked, now)).join("")
+          : `<div class="empty">目前沒有在處理的事。</div>`;
+        return `<h2>手上的事</h2><div class="tdnote">整理時間：${stamps}</div>${notes}${body}${todoDoneHtml(lists)}${todoFootHtml(lists, staleOpen)}`;
+      }
+
+      // Both outlive the poll's wholesale re-render, as the spend band's span does.
+      let todoPicked = null;
+      let todoStaleOpen = false;
+
+      function renderTodo(lists) {
+        const shown = todoShown(lists);
+        const item = shown.find((i) => i.number === todoPicked) || shown[0];
+        const now = Date.now();
+        const el = document.getElementById("todo");
+        const below = document.querySelector(".header").offsetHeight + 10;
+        document.getElementById("workspace").style.setProperty("--below-header", `${below}px`);
+        document.getElementById("workspace").classList.toggle("listed", lists.length > 0);
+        el.hidden = !lists.length;
+        el.innerHTML = lists.length ? todoListHtml(lists, item && item.number, todoStaleOpen, now) : "";
+        document.getElementById("tododetail").innerHTML = todoDetailHtml(item, now);
       }
 
       // Sweep verdict → an existing pill class + its label.
@@ -1508,6 +1758,19 @@
         currentCostWindow = e.target.value;
         render();
       });
+
+      document.getElementById("todo").addEventListener("click", (e) => {
+        const row = e.target.closest("button.tditem");
+        if (!row) return;
+        todoPicked = Number(row.dataset.number);
+        render();
+        document.querySelector(`button.tditem[data-number="${todoPicked}"]`).focus({ preventScroll: true });
+        document.getElementById("tododetail").scrollIntoView({ block: "nearest" });
+      });
+      // `toggle` does not bubble, so it is caught on the way down.
+      document.getElementById("todo").addEventListener("toggle", (e) => {
+        if (e.target.id === "todostale") todoStaleOpen = e.target.open;
+      }, true);
 
       // Click a non-hero card to promote it — the board's one write. The Enter
       // link keeps its own job (opening the ticket), so a click on it is let by.

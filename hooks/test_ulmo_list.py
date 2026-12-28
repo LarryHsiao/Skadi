@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Tests for ulmo_list.py — what a draft must hold, and what the board's files then hold."""
+
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import ulmo_list
+
+NOW = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
+DAY = timedelta(days=1)
+GATHER = "2026-12-28T12:00:00Z"
+ALL = {"work", "personal", "unsorted"}
+
+
+def proof(ref, category="personal", age_days=2, moving=False, must=False):
+    at = ulmo_list.stamp(NOW - age_days * DAY)
+    return {"ref": ref, "category": category, "at": at, "moving": moving, "must": must}
+
+
+def item(**changes):
+    return {"title": "t", "why": "w", "next": "n", "group": "half", "size": "小", "ball": "你", **changes}
+
+
+def gathered(evidence, **changes):
+    return {"scope": "all", "at": GATHER, "notes": [], "evidence": evidence, "stale": [], "merged": {}, **changes}
+
+
+class ListCase(unittest.TestCase):
+    def setUp(self):
+        self.channels = {"work": {"items": [], "done": []}, "personal": {"items": [], "done": []}}
+        self.number = 1
+
+    def run_once(self, items, evidence, done=(), now=NOW, categories=ALL, **changes):
+        """One whole run, its files kept for the next."""
+        draft = {"gather": GATHER, "items": items, "done": list(done)}
+        channels = {n: c for n, c in self.channels.items() if n in ulmo_list.files_for(categories)}
+        filed, summary, self.number = ulmo_list.built(
+            draft, gathered(evidence, **changes), channels, categories, self.number, now)
+        self.channels.update(filed)
+        return summary
+
+    def refusal(self, items, evidence, done=()):
+        with self.assertRaises(ulmo_list.Refused) as caught:
+            self.run_once(items, evidence, done)
+        return caught.exception.problems
+
+    def items(self, name="personal"):
+        return self.channels[name]["items"]
+
+
+class NumberTest(ListCase):
+    def test_a_number_stays_with_its_matter_over_three_runs(self):
+        self.run_once([item(title="a", refs=["g1"]), item(title="b", refs=["w1"])],
+                      {"g1": proof("git:r#a"), "w1": proof("worklog:b")})
+        self.run_once([item(number=2, title="b"), item(title="a again", refs=["g1"])], {"g1": proof("git:r#a")})
+        self.run_once([item(number=1, title="a"), item(title="c", refs=["w1"])], {"w1": proof("worklog:c")},
+                      done=[{"number": 2, "why": "收尾了"}])
+        expected = {1: "a", 3: "c"}
+        self.assertEqual(expected, {i["number"]: i["title"] for i in self.items()})
+
+    def test_sources_gather_and_the_latest_time_wins(self):
+        self.run_once([item(refs=["w1"])], {"w1": proof("worklog:old", age_days=9)})
+        self.run_once([item(number=1, refs=["w1"])], {"w1": proof("worklog:new", age_days=1)})
+        expected = (["worklog:new", "worklog:old"], ulmo_list.stamp(NOW - DAY))
+        self.assertEqual(expected, (self.items()[0]["refs"], self.items()[0]["at"]))
+
+
+class GroupTest(ListCase):
+    def test_a_branch_that_just_moved_puts_its_item_in_hand(self):
+        self.run_once([item(refs=["g1"])], {"g1": proof("git:r#a", age_days=0, moving=True)})
+        self.assertEqual("now", self.items()[0]["group"])
+
+    def test_an_item_idle_past_thirty_days_is_set_apart_and_keeps_its_number(self):
+        self.run_once([item(refs=["w1"])], {"w1": proof("worklog:a", age_days=20)})
+        later = NOW + 11 * DAY
+        self.run_once([item(number=1)], {}, now=later)
+        self.run_once([item(number=1)], {}, now=later + DAY)
+        self.assertEqual([(1, "stale")], [(i["number"], i["group"]) for i in self.items()])
+
+    def test_blocking_then_small_then_long_idle_come_first(self):
+        evidence = {f"w{n}": proof(f"worklog:{n}", age_days=n) for n in range(1, 5)}
+        self.run_once([item(title="new", refs=["w1"]), item(title="old", refs=["w4"]),
+                       item(title="big", size="大", refs=["w3"]), item(title="blocks", size="大", blocks=True, refs=["w2"])],
+                      evidence)
+        self.assertEqual(["blocks", "old", "new", "big"], [i["title"] for i in self.items()])
+
+    def test_who_waits_on_the_user_comes_before_what_waits_on_others(self):
+        evidence = {"w1": proof("worklog:1", age_days=9), "w2": proof("worklog:2")}
+        self.run_once([item(title="theirs", group="wait", ball="別人", refs=["w1"]), item(title="mine", group="wait", refs=["w2"])],
+                      evidence)
+        self.assertEqual(["mine", "theirs"], [i["title"] for i in self.items()])
+
+
+class DoneTest(ListCase):
+    def test_a_closed_item_moves_to_done_with_its_reason_and_leaves_after_seven_days(self):
+        self.run_once([item(refs=["w1"])], {"w1": proof("worklog:a")})
+        self.run_once([], {}, done=[{"number": 1, "why": "分支已併入"}])
+        self.assertEqual(([], ["分支已併入"]), (self.items(), [d["why"] for d in self.channels["personal"]["done"]]))
+        self.run_once([], {}, now=NOW + 8 * DAY)
+        self.assertEqual([], self.channels["personal"]["done"])
+
+
+class CategoryTest(ListCase):
+    def test_each_category_has_its_own_file_and_unsorted_sits_with_personal(self):
+        evidence = {"w1": proof("worklog:a", "work"), "w2": proof("worklog:b"), "w3": proof("worklog:c", "unsorted")}
+        self.run_once([item(refs=[r]) for r in evidence], evidence)
+        self.assertEqual((["work"], {"personal", "unsorted"}),
+                         ([i["category"] for i in self.items("work")], {i["category"] for i in self.items()}))
+
+    def test_work_and_ones_own_never_share_an_item(self):
+        evidence = {"w1": proof("worklog:a"), "w2": proof("worklog:b", "work")}
+        self.assertIn("mixes work with personal", self.refusal([item(refs=["w1", "w2"])], evidence)[0])
+        self.run_once([item(refs=["w2"])], evidence)
+        self.assertIn("mixes work with personal", self.refusal([item(number=1, refs=["w1"])], evidence)[0])
+
+    def test_a_branch_that_became_work_starts_a_new_item(self):
+        self.run_once([item(refs=["g1"])], {"g1": proof("git:r#a", "unsorted")})
+        self.run_once([item(refs=["g1"])], {"g1": proof("git:r#a", "work")}, done=[{"number": 1, "why": "改列工作"}])
+        self.assertEqual([2], [i["number"] for i in self.items("work")])
+
+    def test_an_unsorted_item_that_gains_a_personal_source_is_personal(self):
+        self.run_once([item(refs=["w1"])], {"w1": proof("worklog:a", "unsorted")})
+        self.run_once([item(number=1, refs=["w1"])], {"w1": proof("worklog:b")})
+        self.assertEqual(["personal"], [i["category"] for i in self.items()])
+
+    def test_a_narrow_run_leaves_what_it_could_not_see(self):
+        evidence = {"w1": proof("worklog:a", "work"), "w3": proof("worklog:c", "unsorted")}
+        self.run_once([item(refs=[r]) for r in evidence], evidence)
+        work_before = self.channels["work"]
+        self.run_once([item(refs=["w1"])], {"w1": proof("worklog:p")}, categories={"personal"})
+        self.assertEqual(work_before, self.channels["work"])
+        self.assertEqual({"personal", "unsorted"}, {i["category"] for i in self.items()})
+
+
+class FootTest(ListCase):
+    def test_idle_and_landed_branches_are_told_per_category(self):
+        stale = [{"ref": "git:r#x", "category": "work", "title": "r · x"}, {"ref": "git:p#y", "category": "personal", "title": "p · y"}]
+        self.run_once([], {}, stale=stale, merged={"work": ["git:r#1", "git:r#2"], "personal": ["git:p#1"]})
+        expected = {"work": (["r · x"], 2), "personal": (["p · y"], 1)}
+        self.assertEqual(expected, {n: (c["stale"], c["merged"]) for n, c in self.channels.items()})
+
+    def test_an_idle_branch_an_item_speaks_of_is_not_told_twice(self):
+        self.run_once([item(refs=["g1"])], {"g1": proof("git:r#x")},
+                      stale=[{"ref": "git:r#x", "category": "personal", "title": "r · x"}])
+        self.assertEqual([], self.channels["personal"]["stale"])
+
+    def test_notes_of_a_wider_run_stay_out_of_the_work_file(self):
+        self.run_once([], {}, notes=["讀不到的 repo：diary"])
+        expected = {"work": [], "personal": ["讀不到的 repo：diary"]}
+        self.assertEqual(expected, {n: c["notes"] for n, c in self.channels.items()})
+        self.run_once([], {}, categories={"work"}, scope="work", notes=["late"])
+        self.assertEqual(["late"], self.channels["work"]["notes"])
+
+
+class RefusalTest(ListCase):
+    def test_an_open_item_left_out_is_named(self):
+        self.run_once([item(title="kept", refs=["w1"])], {"w1": proof("worklog:a")})
+        self.assertIn("open item 1 (kept)", self.refusal([], {})[0])
+
+    def test_an_open_branch_left_out_is_named(self):
+        self.assertEqual(["g1 (git:r#a) is in no item"], self.refusal([], {"g1": proof("git:r#a", must=True)}))
+
+    def test_a_number_used_twice_is_refused(self):
+        self.run_once([item(refs=["w1"])], {"w1": proof("worklog:a")})
+        self.assertEqual(["number 1 appears more than once"], self.refusal([item(number=1)], {}, [{"number": 1, "why": "x"}]))
+
+    def test_every_bad_field_is_told_at_once(self):
+        evidence = {"w1": proof("worklog:a")}
+        cases = [
+            (item(refs=["w1"], title="長" * 41), "`title` must be 1-40"),
+            (item(refs=["w1"], next=""), "`next` must be 1-100"),
+            (item(refs=["w1"], group="now"), "`group` must be one of half, wait, next"),
+            (item(refs=["w1"], size="S"), "`size` must be one of"),
+            (item(refs=["w1"], ball="me"), "`ball` must be one of"),
+            (item(refs=["w9"]), "no evidence called w9"),
+            (item(), "needs `refs`"),
+            (item(number=7), "number 7 is not on the open list"),
+            (item(refs=["w1"], colour="red"), "unknown field colour"),
+        ]
+        problems = self.refusal([i for i, _ in cases], evidence)
+        self.assertEqual([], [text for _, text in cases if not any(text in p for p in problems)])
+
+    def test_a_done_entry_needs_a_known_number_and_a_short_reason(self):
+        problems = self.refusal([], {}, [{"number": 9, "why": "很" * 21}])
+        self.assertEqual(2, len(problems))
+
+    def test_ids_and_numbers_of_the_wrong_kind_are_refused(self):
+        for bad in (item(refs=None), item(refs=[["w1"]]), item(number=[1])):
+            self.assertIn("must be", self.refusal([bad], {})[0])
+        self.assertIn("not on the open list", self.refusal([], {}, [{"number": [1], "why": "x"}])[0])
+
+    def test_a_draft_of_the_wrong_shape_is_refused(self):
+        bad_done = {"gather": GATHER, "items": [], "done": None}
+        bad_why = {"gather": GATHER, "items": [], "done": [{"number": 1, "why": 5}]}
+        for draft in ([], {}, bad_done, bad_why, {"gather": GATHER, "items": ["x"]}):
+            with self.assertRaises(ulmo_list.Refused):
+                ulmo_list.built(draft, gathered({}), self.channels, ALL, 1, NOW)
+
+    def test_a_draft_for_an_earlier_gather_is_refused(self):
+        draft = {"gather": "2026-12-28T11:00:00Z", "items": [item(refs=["w1"])], "done": []}
+        with self.assertRaisesRegex(ulmo_list.Refused, "read it again"):
+            ulmo_list.built(draft, gathered({"w1": proof("worklog:a")}), self.channels, ALL, 1, NOW)
+
+
+class FileTest(unittest.TestCase):
+    def test_a_locked_scope_opens_only_its_own_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            board = Path(tmp)
+            (board / "todo-personal.json").write_text("not json", encoding="utf-8")
+            ulmo_list.replace_file(board / "todo-work.json", json.dumps({"items": [], "done": []}))
+            self.assertEqual(["work"], list(ulmo_list.load(board, {"work"})))
+            self.assertEqual(2, len(list(board.iterdir())))
+
+
+if __name__ == "__main__":
+    unittest.main()

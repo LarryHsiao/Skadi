@@ -514,6 +514,10 @@
             <td>The Attention band's writer, one channel per surface: open GitLab MRs, open GitHub PRs, Jira tickets someone else touched in the last day (the second hook ranks the five shown), and unread mail the skill hands in. A failed fetch writes <code>unknown</code>, never an old count</td>
           </tr>
           <tr>
+            <td><span class="name">ulmo</span>, <span class="name">ulmo_worklog</span>, <span class="name">ulmo_git</span>, <span class="name">ulmo_list</span></td>
+            <td>The left list's writer for <code>/ulmo</code>: gathers open work from the worklog and the repos on this machine, filtered by category before a model reads it, then checks the drafted list, numbers it, and files one channel per category. A draft that drops an open item or branch is refused whole</td>
+          </tr>
+          <tr>
             <td><span class="name">sweep-watches</span></td>
             <td>Reads the pipeline and mend lists and names the <code>/amon-sul</code> watches they call for, with any routing each still lacks. <code>/nardol</code> renders it; it starts nothing</td>
           </tr>

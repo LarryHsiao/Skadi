@@ -1,0 +1,165 @@
+#!/usr/bin/env python3
+"""Tests for ulmo.py — the verbs end to end, in a throwaway home."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent / "ulmo.py"
+NEEDS_SETTING = 3
+WORK_WORDS, OWN_WORDS = "Ship the ledger", "Paint the boat"
+
+
+class UlmoCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name).resolve()
+        self.skadi, self.board = self.home / ".skadi", self.home / ".skadi" / "board"
+        self.worklog = self.home / "log"
+        (self.worklog / "logs").mkdir(parents=True)
+        at = datetime.now(timezone.utc) - timedelta(days=1)
+        entries = [("work", "ledger", WORK_WORDS), ("personal", "boat", OWN_WORDS)]
+        text = "".join(
+            f"## {at + timedelta(minutes=n):%Y-%m-%dT%H:%M:%SZ} — aa\n\n[{c}] {p}\n{w}. Not pushed.\n\n"
+            for n, (c, p, w) in enumerate(entries))
+        (self.worklog / "logs" / "day.md").write_text(text, encoding="utf-8")
+
+    def ulmo(self, *args, profile=None, draft=None, roots=None):
+        kept = {k: v for k, v in os.environ.items()
+                if k not in ("SKADI_PROFILE", "BOARD_DIR", "HANDOFF_ROOT", "WORKLOG_REPO_POINTER", "WORK_ROOT_POINTER")}
+        env = {**kept, "HOME": str(self.home), "USERPROFILE": str(self.home), "ULMO_REPO_ROOTS": roots or str(self.home / "repos"),
+               "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", **({"SKADI_PROFILE": profile} if profile else {})}
+        return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8",
+                              env=env, input=None if draft is None else json.dumps(draft))
+
+    def ready(self, scope="all"):
+        self.ulmo("set-worklog", str(self.worklog))
+        self.ulmo("set-scope", scope)
+
+    def evidence(self, profile="default"):
+        return (self.skadi / "ulmo" / f"evidence-{profile}.md").read_text(encoding="utf-8")
+
+
+class SettingTest(UlmoCase):
+    def test_a_new_machine_is_told_both_things_it_lacks(self):
+        ran = self.ulmo("gather")
+        self.assertEqual(NEEDS_SETTING, ran.returncode)
+        self.assertIn("needs scope: profile `default`", ran.stdout)
+        self.assertIn("needs worklog: unset", ran.stdout)
+
+    def test_once_answered_it_does_not_ask_again(self):
+        self.ready()
+        self.assertEqual([0, 0], [self.ulmo("gather").returncode for _ in range(2)])
+
+    def test_a_folder_without_logs_is_not_recorded(self):
+        ran = self.ulmo("set-worklog", str(self.home))
+        self.assertEqual((1, False), (ran.returncode, (self.skadi / "worklog-repo.md").exists()))
+
+    def test_a_worklog_that_has_moved_is_asked_for_again(self):
+        self.ready()
+        self.worklog.rename(self.home / "elsewhere")
+        ran = self.ulmo("gather")
+        self.assertEqual(NEEDS_SETTING, ran.returncode)
+        self.assertIn("needs worklog: no logs/ folder", ran.stdout)
+
+    def test_an_unknown_scope_or_verb_prints_the_usage(self):
+        for args in (("gather", "mine"), ("set-scope", "mine"), ("sing",), ()):
+            self.assertEqual(2, self.ulmo(*args).returncode)
+
+
+class ScopeTest(UlmoCase):
+    def test_work_gathers_nothing_of_ones_own(self):
+        self.ulmo("set-worklog", str(self.worklog))
+        for args in (("gather",), ("gather", "all"), ("gather", "personal")):
+            ran = self.ulmo(*args, profile="work")
+            files = "".join(p.read_text(encoding="utf-8") for p in (self.skadi / "ulmo").iterdir())
+            self.assertIn(WORK_WORDS, files)
+            self.assertNotIn(OWN_WORDS, files + ran.stdout)
+            self.assertNotIn("boat", files + ran.stdout)
+
+    def test_a_locked_profile_says_so_when_asked_for_more(self):
+        self.ready("work")
+        self.assertIn("locked to work", self.ulmo("gather", "all").stdout)
+
+    def test_a_work_lock_is_not_lifted_by_another_answer(self):
+        self.ready("work")
+        ran = self.ulmo("set-scope", "all")
+        self.assertEqual(1, ran.returncode)
+        self.assertIn("scope=work", self.ulmo("gather").stdout)
+
+    def test_a_company_org_and_the_work_root_make_a_repo_work(self):
+        self.ready("work")
+        for folder, origin in (("repos/a", "https://example.invalid/acme/a"), ("job/b", ""), ("repos/c", "")):
+            repo = self.home / folder
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            if origin:
+                subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", origin], check=True)
+            (repo / "draft").write_text("x", encoding="utf-8")
+        (self.skadi / "company-orgs.md").write_text("# orgs\n- Acme\n", encoding="utf-8")
+        (self.skadi / "work-root.md").write_text(f"{self.home / 'job'}\n", encoding="utf-8")
+        ran = self.ulmo("gather", roots=f"{self.home / 'repos'}{os.pathsep}{self.home / 'job'}")
+        page = self.evidence()
+        self.assertEqual((True, True, False), tuple(f"/{name}#" in page for name in "abc"))
+        self.assertIn("遠端沒回應，用上次抓的資料：example.invalid/acme/a", ran.stdout)
+        self.assertIn("repo 1 個", ran.stdout)
+
+    def test_an_entry_under_an_hour_old_is_in_hand(self):
+        self.ready()
+        now = f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
+        (self.worklog / "logs" / "now.md").write_text(f"## {now} — aa\n\n[work] ledger\nBegun.\n", encoding="utf-8")
+        self.ulmo("gather")
+        evidence = json.loads((self.skadi / "ulmo" / "evidence-default.json").read_text(encoding="utf-8"))["evidence"]
+        self.assertEqual([False, False, True], [e["moving"] for e in evidence.values()])
+
+    def test_personal_needs_no_answer_and_an_argument_widens_it(self):
+        self.ulmo("set-worklog", str(self.worklog))
+        self.ulmo("gather", profile="personal")
+        self.assertNotIn(WORK_WORDS, self.evidence("personal"))
+        self.ulmo("gather", "all", profile="personal")
+        self.assertIn(WORK_WORDS, self.evidence("personal"))
+
+
+class WriteTest(UlmoCase):
+    def draft(self, profile="default", **changes):
+        item = {"title": "a", "why": "b", "next": "c", "group": "half", "size": "小", "ball": "你", "refs": ["w1"], **changes}
+        found = next((self.skadi / "ulmo").glob(f"evidence-{profile}.json"))
+        return {"gather": json.loads(found.read_text(encoding="utf-8"))["at"], "items": [item], "done": []}
+
+    def test_a_good_draft_reaches_the_board(self):
+        self.ready()
+        self.ulmo("gather")
+        ran = self.ulmo("write", draft=self.draft())
+        self.assertEqual(0, ran.returncode, ran.stderr)
+        manifest = json.loads((self.board / "channels.json").read_text(encoding="utf-8"))["channels"]
+        self.assertEqual({"todo-personal.json", "todo-work.json"}, set(manifest))
+        self.assertIn("1 [work] half a", (self.ulmo("gather"), self.evidence())[1])
+
+    def test_a_refused_draft_writes_nothing(self):
+        self.ready()
+        self.ulmo("gather")
+        ran = self.ulmo("write", draft=self.draft(size="huge"))
+        self.assertEqual((1, False), (ran.returncode, self.board.exists()))
+        self.assertIn("nothing written", ran.stderr)
+
+    def test_write_before_gather_says_so(self):
+        self.assertIn("run gather first", self.ulmo("write", draft={}).stderr)
+
+    def test_a_work_run_leaves_the_personal_file_alone(self):
+        self.ready()
+        self.ulmo("gather")
+        self.ulmo("write", draft=self.draft(refs=["w2"]))
+        before = (self.board / "todo-personal.json").read_bytes()
+        self.ulmo("gather", profile="work")
+        self.assertEqual(0, self.ulmo("write", profile="work", draft=self.draft("work")).returncode)
+        self.assertEqual(before, (self.board / "todo-personal.json").read_bytes())
+        self.assertNotIn("boat", (self.board / "todo-work.json").read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

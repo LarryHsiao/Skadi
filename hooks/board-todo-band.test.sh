@@ -1,0 +1,91 @@
+#!/bin/bash
+# Offline tests for the left list /ulmo keeps, as board-index.html draws it.
+# The functions are lifted out of the page and run in node, as
+# board-index.test.sh does, so the assertions read the shipped source.
+# Run: bash board-todo-band.test.sh
+set -uo pipefail
+
+PAGE="$(cd "$(dirname "$0")" && pwd)/board-index.html"
+
+node - "$PAGE" <<'JS'
+const fs = require("fs");
+const page = fs.readFileSync(process.argv[2], "utf8");
+const start = page.indexOf("const TODO_GROUPS = [");
+const end = page.indexOf("// Both outlive the poll's wholesale re-render", start);
+if (start === -1 || end === -1) {
+  console.log("  FAIL · the list's functions were not found in the page");
+  process.exit(1);
+}
+const esc = (s) =>
+  String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const { todoShown, todoListHtml, todoDetailHtml, todoIdle } = eval(
+  `(() => { ${page.slice(start, end)}; return { todoShown, todoListHtml, todoDetailHtml, todoIdle }; })()`);
+
+const NOW = Date.parse("2026-12-28T12:00:00Z");
+let failed = 0;
+function check(name, expected, actual) {
+  const ok = JSON.stringify(expected) === JSON.stringify(actual);
+  if (!ok) failed += 1;
+  console.log(ok ? `  ok  · ${name}` : `  FAIL · ${name} — expected ${JSON.stringify(expected)} got ${JSON.stringify(actual)}`);
+}
+const item = (number, changes) => ({
+  number, group: "half", category: "personal", title: `t${number}`, why: "w", next: "n", size: "小", ball: "你",
+  maybe_done: false, blocks: false, at: "2026-12-25T12:00:00Z", refs: ["git:r#b"], ...changes });
+const list = (items, changes) => ({
+  id: "todo-personal", channel: "todo", category: "personal", updated: "2026-12-28T11:00:00Z",
+  items, done: [], stale: [], merged: 0, notes: [], ...changes });
+const html = (lists, picked, open) => todoListHtml(lists, picked, open, NOW);
+const count = (text, part) => text.split(part).length - 1;
+
+const eleven = Array.from({ length: 11 }, (_, n) => item(n + 1));
+check("half-done shows eight and folds the rest", 8, todoShown([list(eleven)]).length);
+check("the fold tells how many and names them", true,
+  html([list(eleven)]).includes('title="9 t9\n10 t10\n11 t11">還有 3 件'));
+const seven = Array.from({ length: 7 }, (_, n) => item(n + 1, { group: "next" }));
+check("could-come-next shows five", 5, todoShown([list(seven)]).length);
+
+const two = [list([item(2, { group: "wait" }), item(3, { size: "大" })]),
+  list([item(1, { category: "work" }), item(4, { size: "大", blocks: true })], { category: "work" })];
+check("two files join into one order", [4, 1, 3, 2], todoShown(two).map((i) => i.number));
+check("each file's own time is told", 1, count(html(two), " · 工作 "));
+
+const waits = [list([item(1, { group: "wait", ball: "別人", blocks: true }), item(2, { group: "wait", size: "大" })])];
+check("who waits on the reader comes first", [2, 1], todoShown(waits).map((i) => i.number));
+
+const empty = html([list([])]);
+check("an empty list says so and heads no group", [true, 0],
+  [empty.includes("目前沒有在處理的事。"), count(empty, 'class="tdgrp"')]);
+
+const picked = html([list([item(1), item(2)])], 2);
+check("only the picked item is pressed and carries its detail", [1, 1, true],
+  [count(picked, 'aria-pressed="true"'), count(picked, 'class="tdet"'), picked.indexOf("t2</h3>") > picked.indexOf('data-number="2"')]);
+
+const idle = [list([item(5, { group: "stale" })], { stale: ["r · old"], merged: 3 })];
+check("long-idle items and branches are counted together, out of the groups", [true, 0, true],
+  [html(idle).includes("放很久了 2 件"), todoShown(idle).length, html(idle).includes("目前沒有在處理的事。")]);
+check("the fold's open state survives a redraw", [false, true],
+  [html(idle, null, false).includes("<details class=\"tdnote\" id=\"todostale\" open>"),
+    html(idle, null, true).includes("<details class=\"tdnote\" id=\"todostale\" open>")]);
+check("landed branches point to /tidy", true, html(idle).includes("3 條已合併的分支"));
+
+const done = html([list([], { done: [
+  { number: 1, title: "older", why: "x", at: "2026-12-26T00:00:00Z" },
+  { number: 2, title: "newer", why: "PR 合併", at: "2026-12-27T00:00:00Z" }] })]);
+check("done runs newest first with its reason", [true, true],
+  [done.indexOf("newer") < done.indexOf("older"), done.includes("PR 合併")]);
+
+const bad = "<img src=x onerror=alert(1)>";
+const hostile = item(1, { title: bad, why: bad, next: bad, refs: [`git:${bad}`] });
+const drawn = html([list([hostile], { notes: [bad], stale: [bad], done: [{ number: 2, title: bad, why: bad, at: "" }] })], 1);
+check("source text never becomes markup", 0, count(drawn, "<img"));
+
+const sources = todoDetailHtml(item(1, { refs: ["git:r#b", "worklog:2026-12-28T00:00:00Z/a", "git:r#c", "git:r#d"] }), NOW);
+check("three sources are named and the rest counted", [true, true, false],
+  [sources.includes("git r#b、worklog 12/2"), sources.includes("另 1 筆"), sources.includes("git r#d")]);
+check("no item draws no detail", "", todoDetailHtml(undefined, NOW));
+check("idle time reads in days", ["今天", "3 天", "1,204 天"],
+  [NOW - 3600e3, NOW - 3 * 864e5, NOW - 1204 * 864e5].map((t) => todoIdle(new Date(t).toISOString(), NOW)));
+
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);
+JS

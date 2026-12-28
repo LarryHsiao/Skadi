@@ -111,6 +111,14 @@ the growth line.
 (WAU/MAU), copies the rendered dashboard in as the tile's Enter door, and writes
 `growth.json`. Only metis has a GA4 → BigQuery export today.
 
+## The left list
+
+When `/ulmo` has filed a list, the page opens a left column, 手上的事, from
+`todo-work.json` and `todo-personal.json`: what is in hand, half done, waiting,
+could come next, and done in the last 7 days. A click on an item shows its
+detail on the right, or beneath it on a narrow screen. The column only shows;
+`/ulmo` is its one writer, and with no such file the page keeps its full width.
+
 ## The Attention band
 
 Sits above the ticket bento — a band answering "what awaits me" outside the
