@@ -22,8 +22,11 @@ Legolas weighs what work is left around it. Neither writes to the tracker.
 
 - An argument shaped `[A-Za-z]+-[0-9]+` names the ticket; upper-case it.
 - With no argument, read `git branch --show-current` and take the first match
-  of `[A-Za-z][A-Za-z0-9]+-[0-9]+` anywhere in it (`feature/psg-5244-roles` →
-  `PSG-5244`). With none there, scan `git log -20 --format=%s` the same way.
+  of `[A-Za-z][A-Za-z0-9]+-[0-9]{1,5}(?![A-Za-z0-9])` anywhere in it
+  (`feature/psg-5244-roles` → `PSG-5244`). A generated name such as
+  `claude/gracious-fermat-49zlb0` ends in six letters or digits, not a ticket
+  number, and matches nothing. With no match in the branch name, scan
+  `git log -20 --format=%s` the same way.
 - Nothing found → say in one line that this branch follows no ticket, name the
   two places looked, and stop.
 
