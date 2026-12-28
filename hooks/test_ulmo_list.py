@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import ulmo_list
+from ulmo_jira import Ticket
 from ulmo_pulls import Pull
 
 NOW = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
@@ -26,7 +27,7 @@ def item(**changes):
 
 
 def gathered(evidence, **changes):
-    return {"scope": "all", "at": GATHER, "notes": [], "evidence": evidence, "stale": [], "merged": {}, "pulls": {"at": GATHER, "unread": []}, **changes}
+    return {"scope": "all", "at": GATHER, "notes": [], "evidence": evidence, "stale": [], "merged": {}, "pulls": {"at": GATHER, "unread": []}, "tickets": {"at": GATHER, "unread": []}, **changes}
 
 
 class ListCase(unittest.TestCase):
@@ -73,6 +74,10 @@ def pull(ref, state, branch=""):
     return Pull(ref, state, NOW, "t", "ann", "h/r", branch)
 
 
+def ticket(ref, state):
+    return Ticket(ref, state, "s", "begun", NOW, "t")
+
+
 class SettledTest(ListCase):
     def settled(self, refs, *pulls, unread=(), now=NOW):
         self.run_once([item(refs=list(refs))], {short: proof(ref) for short, ref in refs.items()})
@@ -96,13 +101,46 @@ class SettledTest(ListCase):
         channel = self.settled({"g1": "git:h/r#other", "p1": "pr:h/r#1"}, pull("pr:h/r#1", "merged", "git:h/r#a"))
         self.assertEqual(([True], []), ([i["maybe_done"] for i in channel["items"]], channel["done"]))
 
+    def test_a_ticket_ends_its_item_and_says_how(self):
+        for states, expected in ((("ended",), "Jira 單已結案"), (("away",), "Jira 單已不在你名下"),
+                                 (("ended", "away"), "Jira 單已結案，部分已不在你名下")):
+            self.setUp()
+            tickets = [ticket(f"jira:A-{n}", state) for n, state in enumerate(states)]
+            channel = self.settled({f"j{n}": t.ref for n, t in enumerate(tickets)}, *tickets)
+            self.assertEqual(([], [expected]), (channel["items"], [d["why"] for d in channel["done"]]))
+
+    def test_a_ticket_and_its_pull_request_close_together_only(self):
+        done = [{"number": 1, "why": "PR 已合併，Jira 單已結案"}]
+        cases = {("merged", "ended"): ([], done), ("merged", "open"): ([True], []), ("open", "ended"): ([True], []), ("open", "open"): ([False], [])}
+        for (pull_state, ticket_state), expected in cases.items():
+            self.setUp()
+            channel = self.settled({"p1": "pr:h/r#1", "j1": "jira:A-1"}, pull("pr:h/r#1", pull_state), ticket("jira:A-1", ticket_state))
+            told = [{"number": d["number"], "why": d["why"]} for d in channel["done"]]
+            self.assertEqual(expected, ([i["maybe_done"] for i in channel["items"]], told))
+
+    def test_a_ticket_that_does_not_answer_keeps_its_item_marked(self):
+        channel = self.settled({"p1": "pr:h/r#1", "j1": "jira:A-1"}, pull("pr:h/r#1", "merged"), unread=["jira:A-1"], now=NOW + DAY)
+        later = ulmo_list.stamp(NOW + DAY)
+        self.assertEqual(([True], {"at": later, "unread": []}), ([i["maybe_done"] for i in channel["items"]], channel["pulls"]))
+        self.assertEqual(["A-1"], channel["tickets"]["unread"])
+
+    def test_a_status_is_kept_as_filed_until_jira_tells_another(self):
+        self.run_once([item(refs=["j1"])], {"j1": {**proof("jira:A-1"), "status": "To Do"}})
+        self.run_once([item(number=1)], {})
+        self.assertEqual({"jira:A-1": "To Do"}, self.items()[0]["statuses"])
+        channel = ulmo_list.settled(self.channels["personal"], {"jira:A-1": ticket("jira:A-1", "open")}, [], NOW)
+        self.assertEqual({"jira:A-1": "s"}, channel["items"][0]["statuses"])
+
+    def test_a_list_with_no_ticket_says_nothing_of_jira(self):
+        self.assertEqual({"at": "", "unread": []}, self.settled({"p1": "pr:h/r#1"}, pull("pr:h/r#1", "open"))["tickets"])
+
     def test_an_item_with_no_pull_request_is_left_alone(self):
         self.assertEqual(1, len(self.settled({"g1": "git:h/r#a"})["items"]))
 
     def test_the_time_moves_only_when_all_answered(self):
         later = NOW + DAY
         self.assertEqual({"at": ulmo_list.stamp(later), "unread": []}, self.settled({"p1": "pr:h/r#1"}, now=later)["pulls"])
-        self.assertEqual({"at": GATHER, "unread": ["h/r#1"]}, self.settled({"p1": "pr:h/r#1"}, unread=["h/r#1"], now=later)["pulls"])
+        self.assertEqual({"at": GATHER, "unread": ["h/r#1"]}, self.settled({"p1": "pr:h/r#1"}, unread=["pr:h/r#1"], now=later)["pulls"])
 
     def test_a_draft_written_before_the_close_still_stands(self):
         """The timer may close an item while the model is writing: its number and branch are spoken for."""
@@ -135,6 +173,30 @@ class SettledTest(ListCase):
         self.run_once([], {})
         self.run_once([], {}, pulls={"at": "", "unread": ["GitHub"]})
         self.assertEqual({"at": GATHER, "unread": ["GitHub"]}, self.channels["personal"]["pulls"])
+
+
+class OneMatterTest(ListCase):
+    EVIDENCE = {"g1": proof("git:h/r#a-1", "work", must=True), "j1": {**proof("jira:A-1", "work", must=True), "with": ["g1"]}}
+
+    def test_a_ticket_and_its_branch_in_two_items_are_refused(self):
+        self.assertEqual(["j1 and g1 are one matter (jira:A-1): put them in one item"],
+                         self.refusal([item(refs=["g1"]), item(refs=["j1"])], self.EVIDENCE))
+
+    def test_a_branch_whose_item_the_timer_closed_is_not_asked_for(self):
+        at = ulmo_list.stamp(NOW)
+        self.channels["work"]["done"] = [{"number": 1, "category": "work", "title": "t", "refs": ["git:h/r#a-1"], "why": "w", "at": at}]
+        self.run_once([item(number=1, refs=["g1", "j1"])], self.EVIDENCE)
+        self.assertEqual([["jira:A-1"]], [i["refs"] for i in self.items("work")])
+
+    def test_an_item_without_its_number_is_known_by_its_ticket(self):
+        evidence = {"j1": proof("jira:A-1", "work")}
+        self.run_once([item(refs=["j1"])], evidence)
+        self.run_once([item(title="again", refs=["j1"])], evidence)
+        self.assertEqual([(1, "again")], [(i["number"], i["title"]) for i in self.items("work")])
+
+    def test_ones_own_list_never_speaks_of_jira(self):
+        self.run_once([], {}, tickets={"at": GATHER, "unread": ["全部"]})
+        self.assertEqual((["全部"], {"at": "", "unread": []}), (self.channels["work"]["tickets"]["unread"], self.channels["personal"]["tickets"]))
 
 
 class GroupTest(ListCase):

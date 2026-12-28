@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Tests for ulmo_jira.py — the user's tickets, read through halbarad-jira.sh on recorded answers."""
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import ulmo_jira
+
+ME = "me-account"
+
+
+def issue(key, category="indeterminate", assignee=ME, status="In Progress"):
+    return {"key": key, "fields": {"summary": f"about {key}", "updated": "2026-12-27T10:00:00.000+0800",
+                                   "status": {"name": status, "statusCategory": {"key": category}},
+                                   "assignee": {"accountId": assignee} if assignee else None}}
+
+
+class JiraCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"HALBARAD_JIRA_FIXTURE_DIR": self.tmp.name, "HOME": self.tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        self.answers(myself={"accountId": ME})
+
+    def answers(self, **files):
+        for name, held in files.items():
+            (Path(self.tmp.name) / f"{name.replace('__', '-')}.json").write_text(json.dumps(held), encoding="utf-8")
+
+
+class OpenTest(JiraCase):
+    def test_each_ticket_carries_its_status_and_whether_it_is_begun(self):
+        self.answers(search={"issues": [issue("AB-1"), issue("AB-2", "new", status="To Do"), issue("AB-3", "undefined")]})
+        expected = [("jira:AB-1", "In Progress", "begun", "open", "about AB-1"), ("jira:AB-2", "To Do", "not begun", "open", "about AB-2"),
+                    ("jira:AB-3", "In Progress", "begun", "open", "about AB-3")]
+        self.assertEqual(expected, [(t.ref, t.status, t.stage, t.state, t.title) for t in ulmo_jira.open_tickets().tickets])
+
+    def test_a_failure_is_unread_with_its_reason(self):
+        (Path(self.tmp.name) / "fail").write_text("HTTP 401", encoding="utf-8")
+        self.assertEqual(ulmo_jira.Found(unread="HTTP 401"), ulmo_jira.open_tickets())
+
+    def test_a_machine_with_no_login_is_absent_not_unread(self):
+        bare = {k: v for k, v in os.environ.items() if not k.startswith(("JIRA_", "HALBARAD_"))}
+        with mock.patch.dict(os.environ, {**bare, "BW_SERVE_URL": "http://localhost:1"}, clear=True):
+            found = ulmo_jira.open_tickets()
+        self.assertEqual(("", True), (found.unread, "not configured" in found.absent))
+
+    def test_an_answer_that_is_not_json_is_unread(self):
+        broken = Path(self.tmp.name) / "broken.sh"
+        broken.write_text("echo oops >&2\n", encoding="utf-8")
+        with mock.patch.object(ulmo_jira, "SCRIPT", broken):
+            self.assertEqual("unexpected answer (oops)", ulmo_jira.open_tickets().unread)
+
+
+class StandingTest(JiraCase):
+    def test_a_ticket_is_ended_away_or_open(self):
+        self.answers(issue__AB__1=issue("AB-1", "done"), issue__AB__2=issue("AB-2", assignee="ann"),
+                     issue__AB__3=issue("AB-3", assignee=None), issue__AB__4=issue("AB-4"), issue__AB__5=issue("AB-5", "done", "ann"))
+        refs = [f"jira:AB-{n}" for n in range(1, 6)]
+        standing, unread = ulmo_jira.standing(refs)
+        self.assertEqual((["ended", "away", "away", "open", "ended"], []), ([standing[r].state for r in refs], unread))
+
+    def test_a_ticket_moved_to_another_project_answers_to_its_old_key(self):
+        self.answers(issue__AB__1=issue("CD-9"))
+        self.assertEqual(["jira:AB-1"], list(ulmo_jira.standing(["jira:AB-1"])[0]))
+
+    def test_one_that_does_not_answer_is_named_and_the_rest_stand(self):
+        self.answers(issue__AB__1=issue("AB-1"))
+        standing, unread = ulmo_jira.standing(["jira:AB-1", "jira:AB-2"])
+        self.assertEqual((["jira:AB-1"], ["jira:AB-2"]), (list(standing), unread))
+
+    def test_with_jira_down_none_answers(self):
+        (Path(self.tmp.name) / "fail").write_text("timeout", encoding="utf-8")
+        self.assertEqual(({}, ["jira:AB-1"]), ulmo_jira.standing(["jira:AB-1"]))
+
+    def test_with_nothing_to_ask_nothing_is_run(self):
+        with mock.patch.object(ulmo_jira.subprocess, "run", side_effect=AssertionError):
+            self.assertEqual(({}, []), ulmo_jira.standing([]))
+
+
+class NameTest(unittest.TestCase):
+    def test_a_key_is_found_whole_in_a_branch_or_title(self):
+        ticket = ulmo_jira.Ticket("jira:AB-12", "open", "", "", None, "")
+        expected = {"feature/ab-12-login": True, "fix_AB-12": True, "[AB-12] title": True, "AB-123": False, "CAB-12": False, "": False}
+        self.assertEqual(expected, {text: ticket.named_in(text) for text in expected})
+
+
+if __name__ == "__main__":
+    unittest.main()

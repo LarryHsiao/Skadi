@@ -85,6 +85,16 @@ check("a list no forge was read for says nothing of them", false, html([list([])
 check("a pull request is named as a source", true,
   todoDetailHtml(item(1, { refs: ["pr:h/r#1", "mr:h/r!2"] }), NOW).includes("PR h/r#1、PR h/r!2"));
 
+const work = (tickets) => html([list([]), list([], { category: "work", tickets })]);
+check("when Jira was read, and what was not", [true, true],
+  [/Jira 更新：工作 12\/2\d \d\d:30</.test(work({ at, unread: [] })), work({ at: "", unread: ["全部"] }).includes("讀不到的 Jira 單：全部")]);
+check("a list no ticket was read for says nothing of Jira", false, work({ at: "", unread: [] }).includes("Jira"));
+check("a ticket is named as a source", true, todoDetailHtml(item(1, { refs: ["jira:AB-1"] }), NOW).includes("Jira AB-1"));
+
+const ticketed = html([list([item(1, { statuses: { "jira:AB-1": "In <b>Review" } })])], 1);
+check("a ticket's key and status stand in the row and in the detail", [2, 0],
+  [count(ticketed, "<span>AB-1 In &lt;b&gt;Review</span>"), count(ticketed, "<b>Review")]);
+
 const { pulls, ...older } = list([item(1)]);
 check("a list written before pull requests were read still draws", true, html([older]).includes("t1"));
 const channelStamp = eval(page.match(/const channelStamp = ([^;]+);/)[1]);

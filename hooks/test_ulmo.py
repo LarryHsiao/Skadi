@@ -35,8 +35,9 @@ class UlmoCase(unittest.TestCase):
 
     def ulmo(self, *args, profile=None, draft=None, roots=None):
         kept = {k: v for k, v in os.environ.items()
-                if k not in ("SKADI_PROFILE", "BOARD_DIR", "HANDOFF_ROOT", "WORKLOG_REPO_POINTER", "WORK_ROOT_POINTER", "HALBARAD_FORGE_FIXTURE_DIR")}
-        kept.update(HALBARAD_GH="no-gh-here", HALBARAD_GLAB="no-glab-here", **self.forge)
+                if k not in ("SKADI_PROFILE", "BOARD_DIR", "HANDOFF_ROOT", "WORKLOG_REPO_POINTER", "WORK_ROOT_POINTER", "HALBARAD_FORGE_FIXTURE_DIR",
+                             "HALBARAD_JIRA_FIXTURE_DIR", "JIRA_API_TOKEN")}
+        kept.update(HALBARAD_GH="no-gh-here", HALBARAD_GLAB="no-glab-here", BW_SERVE_URL="http://localhost:1", **self.forge)
         env = {**kept, "HOME": str(self.home), "USERPROFILE": str(self.home), "ULMO_REPO_ROOTS": roots or str(self.home / "repos"),
                "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", **({"SKADI_PROFILE": profile} if profile else {})}
         return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8",
@@ -46,7 +47,7 @@ class UlmoCase(unittest.TestCase):
         """Recorded forge answers; with any set, neither gh nor glab is run."""
         folder = self.home / "forge"
         folder.mkdir(exist_ok=True)
-        self.forge = {"HALBARAD_FORGE_FIXTURE_DIR": str(folder), "GITLAB_HOST": "git.example.invalid"}
+        self.forge.update(HALBARAD_FORGE_FIXTURE_DIR=str(folder), GITLAB_HOST="git.example.invalid")
         for name, held in files.items():
             (folder / f"{name}.json").write_text(json.dumps(held), encoding="utf-8")
 
@@ -327,6 +328,129 @@ class PullTest(DraftCase):
         (self.board / "todo-work.json").write_text(json.dumps(held), encoding="utf-8")
         self.assertEqual(0, self.ulmo("refresh").returncode)
         self.assertEqual([], self.filed("work")["pulls"]["unread"])
+
+
+class TicketTest(DraftCase):
+    def setUp(self):
+        super().setUp()
+        self.jira = self.home / "jira"
+        self.jira.mkdir()
+        self.answers(**{"open-author": {"items": []}, "open-review-requested": {"items": []}, "gl-user": {"username": "me"},
+                        "gl-open-author": [], "gl-open-reviewer": []})
+        self.forge["HALBARAD_JIRA_FIXTURE_DIR"] = str(self.jira)
+        self.recorded("myself", {"accountId": "me"})
+        self.recorded("search", {"issues": [self.issue("AB-1"), self.issue("AB-2", "new")]})
+
+    def recorded(self, name, held):
+        (self.jira / f"{name}.json").write_text(json.dumps(held), encoding="utf-8")
+
+    def issue(self, key, category="indeterminate", assignee="me", idle_days=2):
+        at = f"{datetime.now(timezone.utc) - timedelta(days=idle_days):%Y-%m-%dT%H:%M:%SZ}"
+        return {"key": key, "fields": {"summary": f"about {key}", "updated": at, "assignee": {"accountId": assignee},
+                                       "status": {"name": f"{category} status", "statusCategory": {"key": category}}}}
+
+    def pull_naming(self, key, idle_days=2):
+        at = self.issue(key, idle_days=idle_days)["fields"]["updated"]
+        self.answers(**{"open-review-requested": {"items": [{
+            "number": 7, "title": f"{key} login", "updated_at": at, "user": {"login": "ann"},
+            "repository_url": "https://api.github.com/repos/acme/ledger"}]}})
+
+    def filed(self):
+        return json.loads((self.board / "todo-work.json").read_text(encoding="utf-8"))
+
+    def listed(self):
+        self.ready("work")
+        self.ulmo("gather")
+        draft = self.draft(refs=["j1"])
+        draft["items"].append({**draft["items"][0], "refs": ["j2"]})
+        return self.ulmo("write", draft=draft)
+
+    def test_each_ticket_is_shown_with_its_status_and_must_be_cited(self):
+        self.ready("work")
+        self.assertIn("jira=2", self.ulmo("gather").stdout)
+        page = self.evidence()
+        self.assertIn("j1 [work] AB-1 indeterminate status, begun, last ", page)
+        self.assertIn("j2 [work] AB-2 new status, not begun, last ", page)
+        self.assertIn("j1 (jira:AB-1) is in no item", self.ulmo("write", draft=self.draft()).stderr)
+
+    def test_a_pull_request_naming_the_ticket_is_one_matter_with_it(self):
+        self.pull_naming("AB-1")
+        self.ready("work")
+        self.ulmo("gather")
+        self.assertIn("begun, one matter with p1, last ", self.evidence())
+
+    def test_a_list_of_ones_own_never_asks_jira(self):
+        (self.jira / "fail").write_text("asked", encoding="utf-8")
+        self.ready("personal")
+        ran = self.ulmo("gather")
+        self.assertEqual((True, False), ("jira=0" in ran.stdout, "Jira" in ran.stdout))
+
+    def test_jira_down_leaves_the_list_and_is_named_on_it(self):
+        self.listed()
+        (self.jira / "fail").write_text("HTTP 401", encoding="utf-8")
+        self.assertIn("note: 讀不到 Jira 的單：HTTP 401", self.ulmo("gather").stdout)
+        self.assertIn("jira:AB-1 not seen this run", self.evidence())
+        draft = self.draft(number=1)
+        draft["items"].append({**draft["items"][0], "number": 2})
+        self.assertEqual(0, self.ulmo("write", draft=draft).returncode)
+        self.assertEqual(([1, 2], ["全部"]), (sorted(i["number"] for i in self.filed()["items"]), self.filed()["tickets"]["unread"]))
+
+    def test_with_no_login_the_board_is_told_only_once_a_ticket_is_listed(self):
+        self.listed()
+        del self.forge["HALBARAD_JIRA_FIXTURE_DIR"]
+        told = {}
+        for name in ("listed", "bare"):
+            self.assertIn("note: 這台沒設定 Jira", self.ulmo("gather").stdout)
+            told[name] = json.loads((self.skadi / "ulmo" / "evidence-default.json").read_text(encoding="utf-8"))["tickets"]["unread"]
+            (self.board / "todo-work.json").unlink(missing_ok=True)
+        self.assertEqual({"listed": ["全部"], "bare": []}, told)
+
+    def test_an_idle_ticket_goes_to_the_foot_unless_live_work_names_it(self):
+        self.recorded("search", {"issues": [self.issue("AB-1", idle_days=31), self.issue("AB-2", idle_days=31)]})
+        self.pull_naming("AB-1")
+        self.ready("work")
+        self.ulmo("gather")
+        self.ulmo("write", draft=self.draft(refs=["j1", "p1"]))
+        self.assertEqual(["AB-2 · about AB-2"], self.filed()["stale"])
+
+    def test_an_idle_pull_request_stays_with_its_live_ticket(self):
+        self.pull_naming("AB-1", idle_days=31)
+        self.ready("work")
+        self.ulmo("gather")
+        self.assertIn("begun, one matter with p1, last ", self.evidence())
+
+    def test_an_idle_ticket_a_late_entry_names_is_listed(self):
+        self.recorded("search", {"issues": [self.issue("AB-1", idle_days=31)]})
+        self.ready("work")
+        log = next(self.worklog.glob("logs/*.md"))
+        log.write_text(log.read_text(encoding="utf-8").replace("Ship the ledger", "Ship AB-1"), encoding="utf-8")
+        self.ulmo("gather")
+        self.assertIn("j1 [work] AB-1", self.evidence())
+
+    def test_the_status_is_filed_and_an_empty_answer_counts_as_one(self):
+        self.listed()
+        self.assertEqual([{"jira:AB-1": "indeterminate status"}, {"jira:AB-2": "new status"}],
+                         [i["statuses"] for i in sorted(self.filed()["items"], key=lambda i: i["number"])])
+        self.recorded("search", {"issues": []})
+        self.ulmo("gather")
+        tickets = json.loads((self.skadi / "ulmo" / "evidence-default.json").read_text(encoding="utf-8"))["tickets"]
+        self.assertEqual((True, []), (bool(tickets["at"]), tickets["unread"]))
+
+    def test_refresh_closes_what_ended_or_passed_on(self):
+        self.listed()
+        self.recorded("issue-AB-1", self.issue("AB-1", "done"))
+        self.recorded("issue-AB-2", self.issue("AB-2", assignee="ann"))
+        self.assertEqual("asked=2 unread=0\n", self.ulmo("refresh").stdout)
+        self.assertEqual({1: "Jira 單已結案", 2: "Jira 單已不在你名下"}, {d["number"]: d["why"] for d in self.filed()["done"]})
+
+    def test_the_next_gather_tells_how_a_listed_one_ended(self):
+        self.listed()
+        self.recorded("search", {"issues": []})
+        self.recorded("issue-AB-1", self.issue("AB-1", "done"))
+        self.recorded("issue-AB-2", self.issue("AB-2", assignee="ann"))
+        self.ulmo("gather")
+        self.assertIn("jira:AB-1 FINISHED", self.evidence())
+        self.assertIn("jira:AB-2 no longer assigned to you", self.evidence())
 
 
 if __name__ == "__main__":

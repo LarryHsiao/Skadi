@@ -12,6 +12,7 @@ from collections import Counter
 from datetime import timedelta, timezone
 
 from ulmo_git import STALE_AFTER, first_of
+from ulmo_jira import AWAY, ENDED, is_ticket
 from ulmo_pulls import CLOSED, MERGED, OPEN, is_pull
 from ulmo_worklog import PERSONAL, WORK
 
@@ -24,6 +25,7 @@ GROUPS = (NOW, HALF, WAIT, NEXT, STALE)
 SIZES = ("小", "中", "大")
 BALLS = ("你", "session", "別人", "要到場", "還沒開始")
 OPTIONAL = {"number", "refs", "maybe_done", "blocks"}
+UNASKED = {"at": "", "unread": []}
 FIELDS = {"group", "size", "ball", *TEXT_LIMITS} | OPTIONAL
 
 
@@ -64,8 +66,13 @@ def load(board, categories):
     for name in files_for(categories):
         path = board / f"todo-{name}.json"
         held = read_json(path, ("items", "done")) if path.is_file() else {"items": [], "done": []}
-        channels[name] = {"pulls": {"at": "", "unread": []}, **held}
+        channels[name] = {"pulls": UNASKED, "tickets": UNASKED, **held}
     return channels
+
+
+def is_lasting(ref):
+    """A branch, a pull request or a ticket: it is looked at again on later runs, as an entry is not."""
+    return ref.startswith("git:") or is_pull(ref) or is_ticket(ref)
 
 
 def open_items(channels, categories):
@@ -76,9 +83,9 @@ def built(draft, gathered, channels, categories, first_number, now):
     """({file: channel}, summary, next free number), or Refused.
 
     `gathered` is what the draft was written from: `at`, its time; `evidence`, {short id: {"ref",
-    "category", "at", "moving", "must"}}; `stale`, branches idle past 30 days; and
+    "category", "at", "moving", "must"}}, a ticket's row also `status`, and `with`, the ids that name it; `stale`, branches idle past 30 days; and
     `merged`, {category: refs of landed branches still standing}; `pulls`, {"at": when
-    every forge answered, "unread": the forges that did not}. `draft` holds
+    every forge answered, "unread": the forges that did not}; `tickets`, the same of Jira. `draft` holds
     `gather`, `items` and `done`. Short ids are dealt anew by every gather, so a
     draft that names another gather is refused.
     """
@@ -205,11 +212,18 @@ def _unaccounted(draft, evidence, before):
     found += [f"open item {n} ({before[n]['title']}) is neither kept nor in `done`" for n in dropped]
     cited = {r for i in draft["items"] for r in i.get("refs", [])}
     found += [f"{short} ({e['ref']}) is in no item" for short, e in evidence.items() if e.get("must") and short not in cited]
-    return found
+    return found + _torn(draft, evidence)
+
+
+def _torn(draft, evidence):
+    """A ticket, its branch and its pull request are one matter, and stand in one item."""
+    return [f"{short} and {other} are one matter ({evidence[short]['ref']}): put them in one item"
+            for i in draft["items"] for short in i.get("refs", []) for other in evidence[short].get("with", [])
+            if evidence[other]["must"] and other not in i["refs"]]
 
 
 def _continued(draft, evidence, before):
-    """The open item each draft item carries on, or None. One with no number is known by a shared branch or pull request."""
+    """The open item each draft item carries on, or None. One with no number is known by a lasting ref they share."""
     named = {x.get("number") for x in draft["items"] + draft.get("done", [])}
     free = {n: o for n, o in before.items() if n not in named}
     carried = []
@@ -217,9 +231,9 @@ def _continued(draft, evidence, before):
         if "number" in raw:
             carried.append(before[raw["number"]])
             continue
-        branches = {evidence[r]["ref"] for r in raw["refs"] if evidence[r]["ref"].startswith("git:") or is_pull(evidence[r]["ref"])}
+        lasting = {evidence[r]["ref"] for r in raw["refs"] if is_lasting(evidence[r]["ref"])}
         is_work = WORK in {evidence[r]["category"] for r in raw["refs"]}
-        match = next((n for n, o in free.items() if branches & set(o["refs"]) and (o["category"] == WORK) == is_work), None)
+        match = next((n for n, o in free.items() if lasting & set(o["refs"]) and (o["category"] == WORK) == is_work), None)
         carried.append(free.pop(match, None))
     return carried
 
@@ -241,6 +255,7 @@ def _item(raw, evidence, old, number, now):
         "blocks": bool(raw.get("blocks")),
         "at": at,
         "refs": fresh_refs + [r for r in old_refs if r not in fresh_refs],
+        "statuses": {**(old or {}).get("statuses", {}), **{e["ref"]: e["status"] for e in cited if "status" in e}},
     }
 
 
@@ -249,32 +264,58 @@ def _closed(item, why, now):
 
 
 def settled(channel, standing, unread, now):
-    """The channel once the forges have been asked: a matter whose pull requests are all finished is done.
+    """The channel once the forges and Jira have been asked: a matter whose pull requests and tickets have all ended is done.
 
-    One that also rests on another branch is only marked as maybe done, since
-    that branch was not looked at. `standing` is {ref: Pull}; `unread` names what
-    did not answer, and leaves the time of the last full answer as it was.
+    With only the one or the other known to have ended, or another branch in it,
+    which was not looked at, it is marked as maybe done. `standing` is {ref: Pull or Ticket};
+    `unread`, the refs that did not answer, leave the time of the last full
+    answer as it was.
     `refreshed` tells the page to redraw; `updated` stays the time of the last sorting.
     """
     items, closed = [], []
-    for item in channel["items"]:
-        pulls = [standing.get(r) for r in item["refs"] if is_pull(r)]
-        if not pulls or any(p is None or p.state == OPEN for p in pulls):
+    for item in (_restated(i, standing) for i in channel["items"]):
+        pulls, tickets = ([standing.get(r) for r in item["refs"] if of_kind(r)] for of_kind in (is_pull, is_ticket))
+        ended = [all(m and m.state != OPEN for m in kind) for kind in (pulls, tickets) if kind]
+        if not any(ended):
             items.append(item)
-        elif {r for r in item["refs"] if r.startswith("git:")} - {p.branch for p in pulls}:
+        elif not all(ended) or {r for r in item["refs"] if r.startswith("git:")} - {p.branch for p in pulls}:
             items.append({**item, "maybe_done": True})
         else:
-            closed.append(_closed(item, _ending(pulls), now))
-    pulls = {"at": channel["pulls"]["at"] if unread else stamp(now), "unread": unread}
-    return {**channel, "items": items, "done": closed + _recent(channel["done"], now),
-            "pulls": pulls, "refreshed": stamp(now)}
+            closed.append(_closed(item, _ending({m.state for m in pulls + tickets}), now))
+    return {**channel, "items": items, "done": closed + _recent(channel["done"], now), "refreshed": stamp(now),
+            "pulls": _last_asked(channel, "pulls", is_pull, unread, now),
+            "tickets": _last_asked(channel, "tickets", is_ticket, unread, now)}
 
 
-def _ending(pulls):
-    endings = {p.state for p in pulls}
-    if endings == {MERGED}:
-        return "PR 已合併"
-    return "PR 已關閉，沒合併" if endings == {CLOSED} else "PR 已合併，部分直接關閉"
+def _restated(item, standing):
+    """The item with each ticket's status as Jira has it now."""
+    now_at = {r: standing[r].status for r in item["refs"] if is_ticket(r) and r in standing}
+    return {**item, "statuses": {**item.get("statuses", {}), **now_at}}
+
+
+def _last_asked(channel, name, of_kind, unread, now):
+    """`at` and `unread` of one kind, as they were when the channel holds none of it."""
+    if not any(of_kind(r) for i in channel["items"] for r in i["refs"]):
+        return channel[name]
+    silent = [told_as(r) for r in unread if of_kind(r)]
+    return {"at": channel[name]["at"] if silent else stamp(now), "unread": silent}
+
+
+def _ending(states):
+    """Why a matter is done, by the states its pull requests and tickets ended in."""
+    told = {
+        frozenset({MERGED}): "PR 已合併",
+        frozenset({CLOSED}): "PR 已關閉，沒合併",
+        frozenset({MERGED, CLOSED}): "PR 已合併，部分直接關閉",
+        frozenset({ENDED}): "Jira 單已結案",
+        frozenset({AWAY}): "Jira 單已不在你名下",
+        frozenset({ENDED, AWAY}): "Jira 單已結案，部分已不在你名下",
+    }
+    return "，".join(told[kind] for kind in (frozenset({MERGED, CLOSED}) & states, frozenset({ENDED, AWAY}) & states) if kind)
+
+
+def told_as(ref):
+    return ref.split(":", 1)[1]
 
 
 def _recent(done, now):
@@ -304,7 +345,8 @@ def _filed(items, closed, channels, categories, now):
             "updated": stamp(now),
             "items": sorted(mine + unseen, key=_rank),
             "done": done + _recent(channel["done"], now),
-            "pulls": channel.get("pulls", {"at": "", "unread": []}),
+            "pulls": channel.get("pulls", UNASKED),
+            "tickets": channel.get("tickets", UNASKED),
         }
     return filed
 
@@ -320,7 +362,8 @@ def _add_foot(filed, items, gathered, categories):
         # Notes of a wider run may name one's own repos, so the work file takes only a work run's.
         channel["notes"] = gathered["notes"] if name != WORK or gathered["scope"] == WORK else []
         channel["scope"] = gathered["scope"]
-        channel["pulls"] = {**gathered["pulls"], "at": max(gathered["pulls"]["at"], channel["pulls"]["at"])}
+        for kind in ("pulls", "tickets") if name == WORK else ("pulls",):  # every ticket is work
+            channel[kind] = {**gathered[kind], "at": max(gathered[kind]["at"], channel[kind]["at"])}
 
 
 def _by_repo(refs):

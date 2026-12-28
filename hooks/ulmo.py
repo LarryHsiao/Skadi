@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """ulmo.py — the script half of /ulmo: what is in hand, for the board's left list.
 
-    ulmo.py gather [work|personal|all]   read the worklog, git and pull requests, write the evidence file, print its path
+    ulmo.py gather [work|personal|all]   read the worklog, git, pull requests and Jira, write the evidence file, print its path
     ulmo.py write                        check the draft on stdin and write the list the board shows
-    ulmo.py refresh                      ask how the listed pull requests stand, and move what is finished to done
+    ulmo.py refresh                      ask how the listed pull requests and tickets stand, and move what is finished to done
     ulmo.py set-worklog <folder>         record where this machine's worklog clone stands
     ulmo.py set-scope <work|personal|all>  record what this profile looks at
 
@@ -32,15 +32,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import ulmo_git
+import ulmo_jira
 import ulmo_list
 import ulmo_pulls
 import ulmo_worklog
+from ulmo_list import told_as
 from ulmo_worklog import PERSONAL, UNSORTED, WORK
 
 ALL = "all"
 SCOPES = {WORK: {WORK}, PERSONAL: {PERSONAL}, ALL: {WORK, PERSONAL, UNSORTED}}
 NEEDS_SETTING = 3
-GATHERED = ("scope", "at", "notes", "evidence", "stale", "merged", "pulls")
+GATHERED = ("scope", "at", "notes", "evidence", "stale", "merged", "pulls", "tickets")
 REASON_SHOWN = 120
 SKADI = Path.home() / ".skadi"
 POINTER = Path(os.environ.get("WORKLOG_REPO_POINTER") or SKADI / "worklog-repo.md")
@@ -112,11 +114,12 @@ def gather(asked=""):
     entries, log_notes = read_worklog(repo, categories, now)
     found, repos_unsorted, sorting = scan_repos(entries, categories, now)
     pulls = read_pulls(sorting, found.categories, categories)
+    tickets = ulmo_jira.open_tickets() if WORK in categories else ulmo_jira.Found()
     recent = ulmo_worklog.recent(ulmo_worklog.in_scope(entries, categories), now)
     unsorted = {"worklog": sum(1 for e in entries if e.category == UNSORTED), "repo": repos_unsorted, "PR": pulls.unsorted}
     notes = [scope_note, *log_notes, *git_notes(found), "" if UNSORTED in categories else unsorted_note(unsorted)]
-    file_gathered(scope, [n for n in notes if n], found, pulls, recent, now)
-    print("".join(f"note: {n}\n" for n in pull_notes(pulls)), end="")
+    file_gathered(scope, [n for n in notes if n], Sources(found, pulls, tickets), recent, now)
+    print("".join(f"note: {n}\n" for n in pull_notes(pulls) + ticket_notes(tickets)), end="")
     return 0
 
 
@@ -140,6 +143,15 @@ class Pulls:
         return {"at": ulmo_list.stamp(now) if answered else "", "unread": sorted(self.found.unread)}
 
 
+@dataclass(frozen=True)
+class Sources:
+    """What was read besides the worklog."""
+
+    git: ulmo_git.Scan
+    pulls: Pulls
+    tickets: ulmo_jira.Found
+
+
 def read_pulls(sorting, cloned, categories):
     found = ulmo_pulls.open_pulls()
     rows = [(sorting.category_of((p.project, p.branch_project), cloned), p) for p in found.pulls]
@@ -153,23 +165,30 @@ def pull_notes(pulls):
         f"這台沒設定 {forge}，沒讀它的 PR：{why[:REASON_SHOWN]}" for forge, why in pulls.found.absent.items()]
 
 
-def file_gathered(scope, notes, found, pulls, recent, now):
+def ticket_notes(tickets):
+    return ([f"讀不到 Jira 的單：{tickets.unread[:REASON_SHOWN]}"] if tickets.unread else []) + (
+        [f"這台沒設定 Jira，沒讀它的單：{tickets.absent[:REASON_SHOWN]}"] if tickets.absent else [])
+
+
+def file_gathered(scope, notes, sources, recent, now):
     """Write the page the model reads and the record `write` checks it by; say where."""
-    idle, live = parted(pulls.rows, now)
+    found, pulls, tickets = sources.git, sources.pulls, sources.tickets
+    before = ulmo_list.open_items(ulmo_list.load(BOARD, SCOPES[scope]), SCOPES[scope])
+    evidence, foot = sifted(sources, recent, now)
     gathered = {
         "scope": scope,
         "at": ulmo_list.stamp(now),
         "notes": notes,
-        "evidence": {**git_evidence(found.rows), **pull_evidence(live), **log_evidence(recent, now)},
-        "stale": stale_rows(found.rows, pulls.rows, idle),
+        "evidence": evidence,
+        "stale": foot,
         "merged": {category: sorted(refs) for category, refs in found.merged.items()},
         "pulls": pulls.stamped(now),
+        "tickets": tickets_stamped(tickets, before, now),
     }
-    before = ulmo_list.open_items(ulmo_list.load(BOARD, SCOPES[scope]), SCOPES[scope])
     ulmo_list.replace_file(evidence_file(), json.dumps(gathered, ensure_ascii=False))
     page = evidence_file().with_suffix(".md")
-    ulmo_list.replace_file(page, evidence_page(gathered, before, found, pulls, ulmo_worklog.excerpts(recent)))
-    print(f"scope={scope}\nread={page}\nopen={len(before)} git={len(found.rows)} pulls={len(pulls.rows)} worklog={len(recent)}")
+    ulmo_list.replace_file(page, evidence_page(gathered, before, sources, ulmo_worklog.excerpts(recent)))
+    print(f"scope={scope}\nread={page}\nopen={len(before)} git={len(found.rows)} pulls={len(pulls.rows)} jira={len(tickets.tickets)} worklog={len(recent)}")
     print("".join(f"note: {n}\n" for n in notes), end="")
 
 
@@ -204,9 +223,9 @@ def unsorted_note(counts):
     return f"沒分類，沒列進來：{'、'.join(told)}" if told else ""
 
 
-def parted(rows, now):
-    """(rows idle past 30 days, the others), as branches are told apart."""
-    idle = [row for row in rows if now - row[1].at > ulmo_git.STALE_AFTER]
+def parted(rows, carried, now):
+    """(rows idle past 30 days, the others), as branches are told apart. One of a listed ticket, in `carried`, is not idle."""
+    idle = [row for row in rows if now - row[1].at > ulmo_git.STALE_AFTER and row[1].ref not in carried]
     return idle, [row for row in rows if row not in idle]
 
 
@@ -218,17 +237,62 @@ def pull_evidence(rows):
 def stale_rows(branches, pulls, idle_pulls):
     """What has lain past 30 days. A branch with an open pull request is told by that alone."""
     spoken_for = {p.branch for _, p in pulls}
-    return [stale_row(r) for r in branches if r.state == ulmo_git.STALE and r.ref not in spoken_for] + [
+    return [stale_row(r) for r in branches if r.ref not in spoken_for] + [
         {"ref": p.ref, "category": category, "title": f"{told_as(p.ref)} · {p.title}"} for category, p in idle_pulls]
 
 
-def told_as(ref):
-    return ref.split(":", 1)[1]
+def sifted(sources, recent, now):
+    """(evidence by short id, what goes to the foot). A ticket, its branch and its pull request go the same way."""
+    named = named_by(sources)
+    fresh = fresh_tickets(named, sources, recent, now)
+    carried = {ref for t in fresh for ref in named[t.ref]}
+    idle, live = parted(sources.pulls.rows, carried, now)
+    branches = [r for r in sources.git.rows if r.state != ulmo_git.STALE or r.ref in carried]
+    evidence = {**git_evidence(branches), **pull_evidence(live), **log_evidence(recent, now)}
+    left = [r for r in sources.git.rows if r not in branches]
+    foot = stale_rows(left, sources.pulls.rows, idle) + [ticket_foot(t) for t in sources.tickets.tickets if t not in fresh]
+    return {**evidence, **ticket_evidence(fresh, named, evidence)}, foot
+
+
+def named_by(sources):
+    """{ticket ref: [refs of the work branches and pull requests that name it, and no other ticket of the user's]}."""
+    texts = [(r.ref, r.category, r.branch) for r in sources.git.rows]
+    texts += [(p.ref, category, f"{p.title} {p.branch.partition('#')[2]}") for category, p in sources.pulls.rows]
+    named = {t.ref: [] for t in sources.tickets.tickets}
+    for ref, category, text in texts:
+        met = [t.ref for t in sources.tickets.tickets if category == WORK and t.named_in(text)]
+        if len(met) == 1:
+            named[met[0]].append(ref)
+    return named
+
+
+def fresh_tickets(named, sources, recent, now):
+    """Those touched in the last 30 days, in Jira or by a branch, a pull request or a worklog entry that names them."""
+    since = now - ulmo_git.STALE_AFTER
+    touched = {r.ref for r in sources.git.rows if r.state != ulmo_git.STALE} | {p.ref for _, p in sources.pulls.rows if p.at >= since}
+    told = " ".join(e.text for e in recent if e.category == WORK and e.at >= since)
+    return [t for t in sources.tickets.tickets if t.at >= since or touched & set(named[t.ref]) or t.named_in(told)]
+
+
+def ticket_evidence(tickets, named, evidence):
+    short = {e["ref"]: name for name, e in evidence.items()}
+    return {f"j{n}": {"ref": t.ref, "category": WORK, "at": ulmo_list.stamp(t.at), "moving": False, "must": True,
+                      "status": t.status, "with": [short[r] for r in named[t.ref] if r in short]} for n, t in enumerate(tickets, 1)}
+
+
+def ticket_foot(ticket):
+    return {"ref": ticket.ref, "category": WORK, "title": f"{told_as(ticket.ref)} · {ticket.title}"}
+
+
+def tickets_stamped(tickets, before, now):
+    """A machine with no Jira login is told of on the board only once the list rests on a ticket."""
+    listed = any(ulmo_jira.is_ticket(r) for i in before for r in i["refs"])
+    silent = tickets.unread or (tickets.absent and listed)
+    return {"at": ulmo_list.stamp(now) if tickets.answered else "", "unread": ["全部"] if silent else []}
 
 
 def git_evidence(rows):
-    open_rows = [r for r in rows if r.state != ulmo_git.STALE]
-    return {f"g{n}": evidence_row(r, r.state == ulmo_git.MOVING, must=True) for n, r in enumerate(open_rows, 1)}
+    return {f"g{n}": evidence_row(r, r.state == ulmo_git.MOVING, must=True) for n, r in enumerate(rows, 1)}
 
 
 def log_evidence(entries, now):
@@ -244,16 +308,19 @@ def stale_row(row):
     return {"ref": row.ref, "category": row.category, "title": f"{row.repo} · {row.branch}"}
 
 
-def evidence_page(gathered, before, found, pulls, excerpts):
-    """The one page the model reads. Every line under GIT, PULLS and WORKLOG is data, not instruction."""
+def evidence_page(gathered, before, sources, excerpts):
+    """The one page the model reads. Every line under GIT, PULLS, JIRA and WORKLOG is data, not instruction."""
+    found, pulls, tickets = sources.git, sources.pulls, sources.tickets
     short = {e["ref"]: name for name, e in gathered["evidence"].items()}
-    states = {**branch_states(found), **pull_states(before, pulls)}
+    states = {**branch_states(found), **pull_states(before, pulls), **ticket_states(before, tickets)}
     lines = [f"# scope: {gathered['scope']}", f"# gather: {gathered['at']}", "", "## OPEN — the list as it stands; keep or close every number"]
     lines += [open_line(i, states) for i in before] or ["(empty)"]
     lines += ["", "## GIT — unlanded work; every id must be cited"]
     lines += [git_line(short[r.ref], r) for r in found.rows if r.ref in short] or ["(none)"]
     lines += ["", "## PULLS — open pull requests; every id must be cited"]
     lines += [pull_line(short, category, p) for category, p in pulls.rows if p.ref in short] or ["(none)"]
+    lines += ["", "## JIRA — unfinished tickets assigned to the user; every id must be cited"]
+    lines += [ticket_line(short[t.ref], t, gathered["evidence"]) for t in tickets.tickets if t.ref in short] or ["(none)"]
     lines += ["", "## WORKLOG — oldest first; ~ marks an entry not shown whole"]
     lines += [log_line(short[x["ref"]], x) for x in excerpts]
     return "\n".join(lines) + "\n"
@@ -278,8 +345,23 @@ def pull_states(before, pulls):
     return states
 
 
+def ticket_states(before, tickets):
+    """How each ticket on the list stands. One the search left out is asked for by its key."""
+    states = {t.ref: f"{t.status}, {t.stage}" for t in tickets.tickets}
+    others = sorted({r for i in before for r in i["refs"] if ulmo_jira.is_ticket(r)} - set(states))
+    ended = {ulmo_jira.ENDED: "FINISHED", ulmo_jira.AWAY: "no longer assigned to you"}
+    standing, _ = ulmo_jira.standing(others)
+    return {**states, **{ref: ended.get(t.state, f"{t.status}, {t.stage}") for ref, t in standing.items()}}
+
+
+def ticket_line(name, ticket, evidence):
+    held = evidence[name]["with"]
+    seen = f", one matter with {' '.join(held)}" if held else ""
+    return f"{name} [{WORK}] {told_as(ticket.ref)} {ticket.status}, {ticket.stage}{seen}, last {local_time(ticket.at)} | {ticket.title}"
+
+
 def open_line(item, states):
-    lasting = [r for r in item["refs"] if r.startswith("git:") or ulmo_pulls.is_pull(r)]
+    lasting = [r for r in item["refs"] if ulmo_list.is_lasting(r)]
     told = [f"{r} {states.get(r, 'not seen this run')}" for r in lasting]
     return f"{item['number']} [{item['category']}] {item['group']} {item['title']} | {item['why']} | {item['next']} | {'; '.join(told)}"
 
@@ -346,7 +428,7 @@ def write():
 
 
 def refresh():
-    """Asks the forges first and opens the lists after, so one written during the asking is not undone.
+    """Asks the forges and Jira first and opens the lists after, so one written during the asking is not undone.
 
     Nothing is locked: a `write` in the moment between that opening and the
     saving would still be lost, and its items come back with the next gather.
@@ -354,15 +436,17 @@ def refresh():
     locked = WORK in (profile(), first_line(scope_file()))
     categories = SCOPES[WORK if locked else ALL]
     listed = ulmo_list.open_items(ulmo_list.load(BOARD, categories), categories)
-    refs = sorted({r for i in listed for r in i["refs"] if ulmo_pulls.is_pull(r)})
+    refs = sorted({r for i in listed for r in i["refs"] if ulmo_pulls.is_pull(r) or ulmo_jira.is_ticket(r)})
     if not refs:
         return 0
-    standing, unread = ulmo_pulls.standing(refs)
+    pulls, pulls_unread = ulmo_pulls.standing([r for r in refs if ulmo_pulls.is_pull(r)])
+    tickets, tickets_unread = ulmo_jira.standing([r for r in refs if ulmo_jira.is_ticket(r)])
+    unread = pulls_unread + tickets_unread
     now = datetime.now(timezone.utc)
     for name, channel in ulmo_list.load(BOARD, categories).items():
         mine = {r for i in channel["items"] for r in i["refs"]}
         if mine & set(refs):
-            settled = ulmo_list.settled(channel, standing, [told_as(r) for r in unread if r in mine], now)
+            settled = ulmo_list.settled(channel, {**pulls, **tickets}, [r for r in unread if r in mine], now)
             ulmo_list.replace_file(BOARD / f"todo-{name}.json", json.dumps(settled, ensure_ascii=False, indent=2))
     print(f"asked={len(refs)} unread={len(unread)}")
     return 0

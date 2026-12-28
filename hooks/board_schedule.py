@@ -13,8 +13,8 @@ Jobs come from `<board-dir>/schedule.json`, a small hand-kept file:
               {"name": "mrs", "script": "board.sh", "args": ["attention", "mrs"],
                "every_s": 900, "timeout_s": 60}]}
 
-With no file, two jobs run: CI every five minutes, and the pull requests /ulmo's
-list rests on every fifteen. A job names a script
+With no file, two jobs run: CI every five minutes, and the pull requests and
+tickets /ulmo's list rests on every fifteen. A job names a script
 by bare file name inside the hooks folder — never a path — so the file cannot
 point the server at anything outside it. A bad entry is reported and skipped; it
 never stops the good ones. A file that cannot be read, or whose every entry is
