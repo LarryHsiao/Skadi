@@ -31,6 +31,11 @@ Skadi's marked `AGENTS.md` block are preserved. After installing a Codex home,
 start a new session and use `/hooks` once to review and trust the new or
 changed lifecycle hooks.
 
+A machine that keeps no default Claude root edits `roots.tsv`: remove the
+`default` row and point another row's Codex root at `~/.codex`. `--all` installs
+only the listed rows. Running `claude` without `CLAUDE_CONFIG_DIR` creates
+`~/.claude` again.
+
 **This repo is the source of truth.** `~/.claude*/` and Skadi-owned files
 under `~/.codex*/` are installed copies. Make changes here first, then
 propagate with `/install` (inside a session) — it walks every registered pair,
