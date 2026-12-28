@@ -6,8 +6,8 @@ external post that has no voice rule of its own.
 
 Not covered here:
 
-- Blog posts. `/findegil` carries its own rule, and the two pull in opposite
-  directions (an oblique opening there, answer-first here).
+- Blog posts. `/findegil` carries its own rule: a post explains in the
+  first person at its own pace, while this file is answer-first.
 - Chat with the user. That follows `output-styles/tolkien-narrator.md`.
 
 Precedence: when `~/.skadi/tone-external.md` exists, its register (how formal,
