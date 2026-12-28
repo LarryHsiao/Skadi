@@ -22,7 +22,11 @@ STALE_AFTER_HOURS = 24
 HOURS_PER_DAY = 24
 SHOW_DAYS_FROM_HOURS = 48
 GIT_TIMEOUT_SECONDS = 3
-KEY_IN_BRANCH = re.compile(r"[A-Za-z][A-Za-z0-9]+-[0-9]+")
+# At most five digits, with no letter or digit after them. A generated branch
+# name ends in six letters or digits (claude/gracious-fermat-49zlb0); the limit
+# keeps those from reading as a ticket number even when all six are digits.
+# skills/legolas/SKILL.md, step 1, states the same pattern.
+KEY_IN_BRANCH = re.compile(r"[A-Za-z][A-Za-z0-9]+-[0-9]{1,5}(?![A-Za-z0-9])")
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 SNAPSHOT_NAME = "legolas_snapshots.json"
 
