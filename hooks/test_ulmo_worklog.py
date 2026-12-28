@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 import ulmo_worklog as worklog
 
@@ -92,6 +93,14 @@ class RemoteTest(RepoTest):
         self.assertFalse(worklog.fetched(self.root / "alone"))
 
 
+class PromptTest(RepoTest):
+    def test_git_never_stops_to_ask_for_a_password(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        with mock.patch.dict(os.environ, {"GIT_TERMINAL_PROMPT": "1"}):
+            told = worklog._git(self.root, "-c", "alias.told=!echo $GIT_TERMINAL_PROMPT", "told").strip()
+        self.assertEqual("0", told)
+
+
 class UnsentTest(RepoTest):
     def test_a_record_still_in_the_mailbox_counts_once_a_day_old(self):
         inbox = self.root / "worklog-inbox"
@@ -116,6 +125,10 @@ class UnsentTest(RepoTest):
 
 
 class RecentTest(unittest.TestCase):
+    def test_an_entry_is_recent_for_fourteen_days(self):
+        inside, outside = entry(13.9, "[work] a\nDone.", "in"), entry(14.1, "[work] a\nDone.", "out")
+        self.assertEqual([inside], worklog.recent([outside, inside], NOW))
+
     def test_a_quiet_project_keeps_only_its_last_open_entries(self):
         entries = [
             entry(60, "[work] quiet\nStill pending: one."),

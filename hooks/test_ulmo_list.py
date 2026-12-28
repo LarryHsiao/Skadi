@@ -138,8 +138,8 @@ class CategoryTest(ListCase):
 class FootTest(ListCase):
     def test_idle_and_landed_branches_are_told_per_category(self):
         stale = [{"ref": "git:r#x", "category": "work", "title": "r · x"}, {"ref": "git:p#y", "category": "personal", "title": "p · y"}]
-        self.run_once([], {}, stale=stale, merged={"work": ["git:r#1", "git:r#2"], "personal": ["git:p#1"]})
-        expected = {"work": (["r · x"], 2), "personal": (["p · y"], 1)}
+        self.run_once([], {}, stale=stale, merged={"work": ["git:r#1", "git:q#1", "git:r#2"], "personal": ["git:p#1"]})
+        expected = {"work": (["r · x"], {"r": 2, "q": 1}), "personal": (["p · y"], {"p": 1})}
         self.assertEqual(expected, {n: (c["stale"], c["merged"]) for n, c in self.channels.items()})
 
     def test_an_idle_branch_an_item_speaks_of_is_not_told_twice(self):

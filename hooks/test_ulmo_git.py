@@ -72,6 +72,39 @@ class BranchTest(RepoCase):
         expected = {"fresh": "moving", "half": "half", "old": "stale"}
         self.assertEqual(expected, {b: r.state for b, r in self.rows().items()})
 
+    def test_a_branch_moves_for_one_hour(self):
+        self.branch("inside", 59 / 1440)
+        self.branch("outside", 61 / 1440)
+        self.assertEqual({"inside": "moving", "outside": "half"}, {b: r.state for b, r in self.rows().items()})
+
+    def test_a_branch_just_cut_is_neither_listed_nor_landed(self):
+        self.git(self.repo, "branch", "just-cut")
+        self.git(self.repo, "branch", "--no-track", "from-origin", "origin/master")
+        self.git(self.repo, "branch", "first-name")
+        self.git(self.repo, "branch", "-m", "first-name", "renamed")
+        found, _ = self.scan()
+        self.assertEqual(([], set()), (found.rows, found.merged["personal"]))
+
+    def test_a_checkout_of_a_branch_that_landed_still_counts_as_landed(self):
+        self.pushed_only("feat", ME)
+        self.git(self.repo, "checkout", "-q", "feat")
+        self.git(self.repo, "checkout", "-q", "master")
+        self.git(self.repo, "merge", "-q", "--ff-only", "feat")
+        self.git(self.repo, "push", "-q", "origin", "master", ":feat")
+        self.assertEqual({ulmo_git.ref_of(self.name, "feat")}, self.scan()[0].merged["personal"])
+
+    def test_work_begun_under_another_name_or_none_still_counts_as_landed(self):
+        self.pushed_only("feat", ME)
+        self.git(self.repo, "branch", "--no-track", "copy", "origin/feat")
+        self.git(self.repo, "checkout", "-q", "--detach")
+        self.commit("nameless", 2)
+        self.git(self.repo, "checkout", "-qb", "named-late")
+        self.git(self.repo, "checkout", "-q", "master")
+        self.git(self.repo, "merge", "-q", "--no-ff", "-m", "both", "copy", "named-late")
+        self.git(self.repo, "push", "-q", "origin", "master")
+        expected = {ulmo_git.ref_of(self.name, b) for b in ("feat", "copy", "named-late")}
+        self.assertEqual(expected, self.scan()[0].merged["personal"])
+
     def test_a_row_tells_what_is_ahead_and_unpushed(self):
         self.branch("feat", 3)
         self.git(self.repo, "push", "-q", "origin", "feat")
@@ -295,6 +328,16 @@ class ScopeTest(RepoCase):
             ("/h/tool", "https://github.com/me/tool"): "unsorted",
         }
         self.assertEqual(cases, {(p, o): sorting.category(Path(p), o) for p, o in cases})
+
+
+class DepthTest(unittest.TestCase):
+    def test_repos_are_found_three_folders_down_and_no_deeper(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            third, fourth = root / "a" / "b" / "third", root / "a" / "b" / "c" / "fourth"
+            for repo in (third, fourth):
+                (repo / ".git").mkdir(parents=True)
+            self.assertEqual([third], ulmo_git.repos_under(root))
 
 
 class TroubleTest(RepoCase):

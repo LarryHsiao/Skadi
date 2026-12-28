@@ -674,6 +674,9 @@
         color: var(--accent);
         overflow-wrap: anywhere;
       }
+      .tdnote code {
+        white-space: nowrap;
+      }
       .tdgrp {
         display: flex;
         justify-content: space-between;
@@ -990,12 +993,18 @@
         return `<button type="button" class="tditem" data-number="${esc(i.number)}" aria-pressed="${on}"><span class="tdtitle" title="${esc(i.title)}"><span class="n">${esc(i.number)}</span> ${esc(i.title)}</span>${todoMeta(i, now)}</button>${on ? todoDetailHtml(i, now) : ""}`;
       }
 
-      function todoGroupHtml(group, items, picked, now) {
+      // A fold with nothing in it is not drawn; `opened` holds the ids the reader opened.
+      function todoFold(id, summary, lines, opened) {
+        if (!lines.length) return "";
+        const open = opened.has(id) ? " open" : "";
+        return `<details class="tdnote" id="${id}"${open}><summary>${summary}</summary>${lines.map((t) => `<div>${esc(t)}</div>`).join("")}</details>`;
+      }
+
+      function todoGroupHtml(group, items, picked, opened, now) {
         const mine = items.filter((i) => i.group === group.key);
         if (!mine.length) return "";
         const folded = mine.slice(group.most);
-        const names = esc(folded.map((i) => `${i.number} ${i.title}`).join("\n"));
-        const more = folded.length ? `<div class="tdnote" title="${names}">還有 ${folded.length} 件</div>` : "";
+        const more = todoFold(`todomore-${group.key}`, `還有 ${folded.length} 件`, folded.map((i) => `${i.number} ${i.title}`), opened);
         const rows = mine.slice(0, group.most).map((i) => todoRow(i, picked, now)).join("");
         return `<div class="tdgrp"><span>${group.label}</span><span>${mine.length}</span></div>${rows}${more}`;
       }
@@ -1010,30 +1019,39 @@
       }
 
       // Idle past 30 days: items that carry a number, then branches no item speaks of.
-      function todoFootHtml(lists, staleOpen) {
+      function todoFootHtml(lists, opened) {
         const idle = lists.flatMap((c) => c.items).filter((i) => i.group === "stale");
         const stale = idle.map((i) => `${i.number} ${i.title}`).concat(lists.flatMap((c) => c.stale));
-        const merged = lists.reduce((sum, c) => sum + c.merged, 0);
-        const old = stale.length
-          ? `<details class="tdnote" id="todostale"${staleOpen ? " open" : ""}><summary>放很久了 ${stale.length} 件</summary>${stale.map((t) => `<div>${esc(t)}</div>`).join("")}</details>`
-          : "";
-        const clear = merged ? `<div class="tdnote">${merged} 條已合併的分支可以清：<code>/tidy --delete</code></div>` : "";
+        const merged = lists.flatMap((c) => Object.entries(c.merged));
+        const total = merged.reduce((sum, [, n]) => sum + n, 0);
+        const old = todoFold("todostale", `放很久了 ${stale.length} 件`, stale, opened);
+        const repos = merged.map(([repo, n]) => `${repo}：${n} 條`);
+        const clear = todoFold("todomerged", `${total} 條已合併的分支可以清，到各 repo 跑 <code>/tidy --delete</code>`, repos, opened);
         return old || clear ? `<div class="tdgrp"></div>${old}${clear}` : "";
       }
 
-      function todoListHtml(lists, picked, staleOpen, now) {
+      function todoListHtml(lists, picked, opened, now) {
         const items = todoItems(lists);
         const stamps = lists.map((c) => `${TODO_CATEGORIES[c.category]} ${todoClock(c.updated)}`).join(" · ");
         const notes = [...new Set(lists.flatMap((c) => c.notes))].map((n) => `<div class="tdnote">${esc(n)}</div>`).join("");
         const body = items.some((i) => i.group !== "stale")
-          ? TODO_GROUPS.map((g) => todoGroupHtml(g, items, picked, now)).join("")
+          ? TODO_GROUPS.map((g) => todoGroupHtml(g, items, picked, opened, now)).join("")
           : `<div class="empty">目前沒有在處理的事。</div>`;
-        return `<h2>手上的事</h2><div class="tdnote">整理時間：${stamps}</div>${notes}${body}${todoDoneHtml(lists)}${todoFootHtml(lists, staleOpen)}`;
+        return `<h2>手上的事</h2><div class="tdnote">整理時間：${stamps}</div>${notes}${body}${todoDoneHtml(lists)}${todoFootHtml(lists, opened)}`;
+      }
+
+      // Where the keyboard stands in the list, as a selector that finds it again after a redraw.
+      function todoFocus(el) {
+        const held = document.activeElement;
+        if (!el.contains(held)) return "";
+        if (held.dataset.number) return `button.tditem[data-number="${held.dataset.number}"]`;
+        const fold = held.closest("details");
+        return fold ? `#${fold.id} > summary` : "";
       }
 
       // Both outlive the poll's wholesale re-render, as the spend band's span does.
       let todoPicked = null;
-      let todoStaleOpen = false;
+      const todoOpened = new Set();
 
       function renderTodo(lists) {
         const shown = todoShown(lists);
@@ -1043,8 +1061,10 @@
         const below = document.querySelector(".header").offsetHeight + 10;
         document.getElementById("workspace").style.setProperty("--below-header", `${below}px`);
         document.getElementById("workspace").classList.toggle("listed", lists.length > 0);
+        const focus = todoFocus(el);
         el.hidden = !lists.length;
-        el.innerHTML = lists.length ? todoListHtml(lists, item && item.number, todoStaleOpen, now) : "";
+        el.innerHTML = lists.length ? todoListHtml(lists, item && item.number, todoOpened, now) : "";
+        if (focus) el.querySelector(focus)?.focus({ preventScroll: true });
         document.getElementById("tododetail").innerHTML = todoDetailHtml(item, now);
       }
 
@@ -1769,7 +1789,8 @@
       });
       // `toggle` does not bubble, so it is caught on the way down.
       document.getElementById("todo").addEventListener("toggle", (e) => {
-        if (e.target.id === "todostale") todoStaleOpen = e.target.open;
+        if (e.target.open) todoOpened.add(e.target.id);
+        else todoOpened.delete(e.target.id);
       }, true);
 
       // Click a non-hero card to promote it — the board's one write. The Enter

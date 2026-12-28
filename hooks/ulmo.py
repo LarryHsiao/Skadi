@@ -35,6 +35,7 @@ from ulmo_worklog import PERSONAL, UNSORTED, WORK
 ALL = "all"
 SCOPES = {WORK: {WORK}, PERSONAL: {PERSONAL}, ALL: {WORK, PERSONAL, UNSORTED}}
 NEEDS_SETTING = 3
+GATHERED = ("scope", "at", "notes", "evidence", "stale", "merged")
 SKADI = Path.home() / ".skadi"
 POINTER = Path(os.environ.get("WORKLOG_REPO_POINTER") or SKADI / "worklog-repo.md")
 BOARD = Path(os.environ.get("BOARD_DIR") or SKADI / "board")
@@ -64,6 +65,8 @@ def first_line(path):
 def settled_scope(asked):
     """(scope, note) — scope is "" when this profile has never been told and nothing was asked."""
     stored = first_line(scope_file())
+    if stored and stored not in SCOPES:
+        raise ulmo_list.Unreadable(f"{scope_file()} says `{stored}`; it must be one of {', '.join(SCOPES)}")
     if profile() == WORK or stored == WORK:
         note = f"this profile is locked to work; `{asked}` was not applied" if asked and asked != WORK else ""
         return WORK, note
@@ -149,7 +152,7 @@ def read_worklog(repo, categories, now):
 def git_notes(found):
     named = [
         (found.unread, "讀不到的 repo"),
-        (found.unfetched, "遠端沒回應，用上次抓的資料"),
+        (found.unfetched, "抓不到最新資料，用上次抓的"),
         (found.shallow, "只有部分歷史，只看沒 commit 的檔案"),
     ]
     notes = [f"{what}：{'、'.join(repos)}" for repos, what in named if repos]
@@ -213,17 +216,34 @@ def git_line(name, row):
     return f"{name} [{row.category}] {row.repo}#{row.branch} {row.state}, last {local_time(row.at)}: {facts} | {' / '.join(row.subjects)}"
 
 
+def next_number(categories):
+    """The next free number on record.
+
+    `built` steps past every number it can see, so with the record lost and all
+    the lists in view no listed number is dealt twice; one closed over 7 days ago
+    may be. When a list is out of view, its numbers are unknown.
+    """
+    recorded = first_line(NEXT_NUMBER)
+    if recorded.isdecimal():
+        return int(recorded)
+    unseen = set(ulmo_list.files_for(SCOPES[ALL])) - set(ulmo_list.files_for(categories))
+    hidden = [name for name in sorted(unseen) if (BOARD / f"todo-{name}.json").is_file()]
+    if hidden:
+        raise ulmo_list.Unreadable(f"{NEXT_NUMBER} is lost, and the {hidden[0]} list may hold any number: run /ulmo all once, from a profile not locked to work")
+    return 1
+
+
 def write():
     if not evidence_file().is_file():
         print("ulmo: run gather first", file=sys.stderr)
         return 1
-    gathered = json.loads(evidence_file().read_text(encoding="utf-8"))
+    gathered = ulmo_list.read_json(evidence_file(), GATHERED)
     categories = SCOPES[gathered["scope"]]
+    channels, number = ulmo_list.load(BOARD, categories), next_number(categories)
     try:
         draft = json.load(sys.stdin)
-        number = int(first_line(NEXT_NUMBER) or 1)
         filed, summary, number = ulmo_list.built(
-            draft, gathered, ulmo_list.load(BOARD, categories), categories, number, datetime.now(timezone.utc))
+            draft, gathered, channels, categories, number, datetime.now(timezone.utc))
     except json.JSONDecodeError as fault:
         print(f"ulmo: the draft is not JSON: {fault}", file=sys.stderr)
         return 1
@@ -263,6 +283,14 @@ def local_time(at):
 
 
 def main(args):
+    try:
+        return dispatched(args)
+    except ulmo_list.Unreadable as fault:
+        print(f"ulmo: {fault}", file=sys.stderr)
+        return 1
+
+
+def dispatched(args):
     verb, *rest = args or [""]
     if verb == "gather" and (not rest or rest[0] in SCOPES) and len(rest) < 2:
         return gather(*rest)

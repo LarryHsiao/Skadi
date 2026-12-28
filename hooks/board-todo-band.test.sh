@@ -18,8 +18,9 @@ if (start === -1 || end === -1) {
 }
 const esc = (s) =>
   String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-const { todoShown, todoListHtml, todoDetailHtml, todoIdle } = eval(
-  `(() => { ${page.slice(start, end)}; return { todoShown, todoListHtml, todoDetailHtml, todoIdle }; })()`);
+const document = { activeElement: null }; // read by todoFocus
+const { todoShown, todoListHtml, todoDetailHtml, todoIdle, todoFocus } = eval(
+  `(() => { ${page.slice(start, end)}; return { todoShown, todoListHtml, todoDetailHtml, todoIdle, todoFocus }; })()`);
 
 const NOW = Date.parse("2026-12-28T12:00:00Z");
 let failed = 0;
@@ -33,14 +34,15 @@ const item = (number, changes) => ({
   maybe_done: false, blocks: false, at: "2026-12-25T12:00:00Z", refs: ["git:r#b"], ...changes });
 const list = (items, changes) => ({
   id: "todo-personal", channel: "todo", category: "personal", updated: "2026-12-28T11:00:00Z",
-  items, done: [], stale: [], merged: 0, notes: [], ...changes });
-const html = (lists, picked, open) => todoListHtml(lists, picked, open, NOW);
+  items, done: [], stale: [], merged: {}, notes: [], ...changes });
+const html = (lists, picked, open) => todoListHtml(lists, picked, new Set(open), NOW);
 const count = (text, part) => text.split(part).length - 1;
 
 const eleven = Array.from({ length: 11 }, (_, n) => item(n + 1));
 check("half-done shows eight and folds the rest", 8, todoShown([list(eleven)]).length);
 check("the fold tells how many and names them", true,
-  html([list(eleven)]).includes('title="9 t9\n10 t10\n11 t11">還有 3 件'));
+  html([list(eleven)]).includes('<summary>還有 3 件</summary><div>9 t9</div><div>10 t10</div><div>11 t11</div>'));
+check("a group within its limit has no fold", false, html([list(eleven.slice(0, 8))]).includes("還有"));
 const seven = Array.from({ length: 7 }, (_, n) => item(n + 1, { group: "next" }));
 check("could-come-next shows five", 5, todoShown([list(seven)]).length);
 
@@ -60,13 +62,14 @@ const picked = html([list([item(1), item(2)])], 2);
 check("only the picked item is pressed and carries its detail", [1, 1, true],
   [count(picked, 'aria-pressed="true"'), count(picked, 'class="tdet"'), picked.indexOf("t2</h3>") > picked.indexOf('data-number="2"')]);
 
-const idle = [list([item(5, { group: "stale" })], { stale: ["r · old"], merged: 3 })];
+const idle = [list([item(5, { group: "stale" })], { stale: ["r · old"], merged: { "h/a": 2 } }), list([], { category: "work", merged: { "h/b": 1 } })];
 check("long-idle items and branches are counted together, out of the groups", [true, 0, true],
   [html(idle).includes("放很久了 2 件"), todoShown(idle).length, html(idle).includes("目前沒有在處理的事。")]);
 check("the fold's open state survives a redraw", [false, true],
-  [html(idle, null, false).includes("<details class=\"tdnote\" id=\"todostale\" open>"),
-    html(idle, null, true).includes("<details class=\"tdnote\" id=\"todostale\" open>")]);
-check("landed branches point to /tidy", true, html(idle).includes("3 條已合併的分支"));
+  [html(idle).includes("<details class=\"tdnote\" id=\"todostale\" open>"),
+    html(idle, null, ["todostale"]).includes("<details class=\"tdnote\" id=\"todostale\" open>")]);
+check("landed branches are told repo by repo", [true, true],
+  [html(idle).includes("3 條已合併的分支"), html(idle).includes("<div>h/a：2 條</div><div>h/b：1 條</div>")]);
 
 const done = html([list([], { done: [
   { number: 1, title: "older", why: "x", at: "2026-12-26T00:00:00Z" },
@@ -85,6 +88,14 @@ check("three sources are named and the rest counted", [true, true, false],
 check("no item draws no detail", "", todoDetailHtml(undefined, NOW));
 check("idle time reads in days", ["今天", "3 天", "1,204 天"],
   [NOW - 3600e3, NOW - 3 * 864e5, NOW - 1204 * 864e5].map((t) => todoIdle(new Date(t).toISOString(), NOW)));
+
+const focus = (held, inside = true) => {
+  document.activeElement = held;
+  return todoFocus({ contains: () => inside });
+};
+const summary = { dataset: {}, closest: () => ({ id: "todostale" }) };
+check("the keyboard's place is found again after a redraw", ['button.tditem[data-number="6"]', "#todostale > summary", "", ""],
+  [focus({ dataset: { number: "6" } }), focus(summary), focus({ dataset: {}, closest: () => null }), focus(summary, false)]);
 
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

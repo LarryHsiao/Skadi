@@ -5,7 +5,8 @@ Changes no branch and no file: `git fetch` (no prune) moves the remote-tracking
 refs, and the trial merge leaves loose objects for git to collect. A branch counts as merged
 when its tip is in a long-lived branch, when merging it there would change
 nothing, or when one commit there carries its whole patch: the last two are how
-a squash-merged branch looks. Pull requests are not read.
+a squash-merged branch looks. One only just cut is neither merged nor open.
+Pull requests are not read.
 """
 
 import os
@@ -31,6 +32,7 @@ MERGE_TARGETS = ("main", "master", "develop", "development", "trunk")
 PROTECTED_RE = re.compile(r"^(main|master|develop|development|trunk|staging|production|release[/-].*)$")
 OWNER_RE = re.compile(r"(?:^[^/]*:|^\w+://[^/]+/)/?([^/:]+)/")
 FULL_ORIGIN_RE = re.compile(r"\w+://|[^/.][^/]*:|[/\\]")  # a URL, host:path, or an absolute path
+CUT_RE = re.compile(r"branch: Created from (?:refs/heads/|(?:refs/remotes/)?origin/)?(.+)")  # as git words a reflog
 CLOUD_PREFIX = "claude/"
 
 MOVING, HALF, STALE = "moving", "half", "stale"
@@ -235,8 +237,28 @@ def _scan_repo(repo, name, category, mine, now, fetch):
         tips = local.get(branch), remote.get(branch)
         facts, landed = _branch_row(repo, tips, trees.get(branch), targets, protected)
         one.rows += [Row(name, branch, category, _state(now - facts["at"]), **facts)] if facts else []
-        one.merged[category] |= {ref_of(name, branch)} if landed else set()
+        if landed and not _only_cut(repo, branch, tips, targets, default):
+            one.merged[category].add(ref_of(name, branch))
     return one
+
+
+def _only_cut(repo, branch, tips, targets, default):
+    """Whether the branch was cut here from a long-lived one and has held no work since.
+
+    Its reflog tells it, and its tip must be a commit of the long-lived branch
+    itself, not one merged in. Known limits: one cut from a tag or a sha, or
+    brought forward since by a pull or a merge from there, still reads as landed;
+    commits made on a detached HEAD, named late and landed by fast-forward, do not.
+    """
+    local, remote = tips
+    if not local or remote:
+        return False
+    log = answer(repo, "log", "-g", "--format=%gs", f"refs/heads/{branch}").splitlines()
+    moves = [m for m in log if not m.startswith("Branch: renamed")]
+    cut = CUT_RE.match(moves[0]) if len(moves) == 1 else None
+    if not cut or not (cut.group(1) in ("HEAD", default) or PROTECTED_RE.match(cut.group(1))):
+        return False
+    return any(local in git(repo, "rev-list", "--first-parent", t).split() for t in targets)
 
 
 def _branches(repo, on_origin):
@@ -250,7 +272,7 @@ def _branches(repo, on_origin):
 
 
 def _fetch(repo):
-    """The branches origin holds now, or None when it does not answer."""
+    """The branches origin holds now, or None when they could not be fetched."""
     try:
         git(repo, *_quiet_ssh(repo), "fetch", "--quiet", "--no-prune", "origin")
         heads = git(repo, *_quiet_ssh(repo), "ls-remote", "--heads", "origin").splitlines()

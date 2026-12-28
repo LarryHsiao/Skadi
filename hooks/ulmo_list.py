@@ -8,13 +8,14 @@ opens the other's. A number is given once and stays with its matter for good.
 
 import json
 import os
+from collections import Counter
 from datetime import timedelta, timezone
 
+from ulmo_git import STALE_AFTER
 from ulmo_worklog import PERSONAL, UNSORTED, WORK
 
 CHANNEL = "todo"
 DONE_KEPT = timedelta(days=7)
-STALE_AFTER = timedelta(days=30)
 TEXT_LIMITS = {"title": 40, "why": 60, "next": 100}
 DONE_WHY_LIMIT = 20
 NOW, HALF, WAIT, NEXT, STALE = "now", "half", "wait", "next", "stale"
@@ -33,6 +34,21 @@ class Refused(Exception):
         self.problems = problems
 
 
+class Unreadable(Exception):
+    """One of /ulmo's own files holds something it cannot use; the message names the file."""
+
+
+def read_json(path, fields):
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as fault:
+        raise Unreadable(f"{path} is not JSON: {fault}") from fault
+    lacking = [f for f in fields if not isinstance(held, dict) or f not in held]
+    if lacking:
+        raise Unreadable(f"{path} lacks {', '.join(lacking)}")
+    return held
+
+
 def file_of(category):
     return WORK if category == WORK else PERSONAL
 
@@ -46,7 +62,7 @@ def load(board, categories):
     channels = {}
     for name in files_for(categories):
         path = board / f"todo-{name}.json"
-        channels[name] = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {"items": [], "done": []}
+        channels[name] = read_json(path, ("items", "done")) if path.is_file() else {"items": [], "done": []}
     return channels
 
 
@@ -68,7 +84,7 @@ def built(draft, gathered, channels, categories, first_number, now):
     problems = _problems(draft, gathered, before)
     if problems:
         raise Refused(problems)
-    items, number = _numbered(draft, evidence, before, first_number, now)
+    items, number = _numbered(draft, evidence, before, max(first_number, _highest(channels) + 1), now)
     closed = [_closed(before[d["number"]], d["why"], now) for d in draft.get("done", [])]
     summary = {
         "added": [i["number"] for i in items if i["number"] not in before],
@@ -78,6 +94,10 @@ def built(draft, gathered, channels, categories, first_number, now):
     filed = _filed(items, closed, channels, categories, now)
     _add_foot(filed, items, gathered, categories)
     return filed, summary, number
+
+
+def _highest(channels):
+    return max((i["number"] for c in channels.values() for i in c["items"] + c["done"]), default=0)
 
 
 def _numbered(draft, evidence, before, number, now):
@@ -230,10 +250,15 @@ def _add_foot(filed, items, gathered, categories):
     for name, channel in filed.items():
         seen = {c for c in categories if file_of(c) == name}
         channel["stale"] = [i["title"] for i in idle if i["category"] in seen]
-        channel["merged"] = sum(len(gathered["merged"].get(c, [])) for c in seen)
+        channel["merged"] = _by_repo(ref for c in seen for ref in gathered["merged"].get(c, []))
         # Notes of a wider run may name one's own repos, so the work file takes only a work run's.
         channel["notes"] = gathered["notes"] if name != WORK or gathered["scope"] == WORK else []
         channel["scope"] = gathered["scope"]
+
+
+def _by_repo(refs):
+    """{repo: how many}, the most first: /tidy clears one repo at a time, so a bare total would not say where."""
+    return dict(Counter(ref.removeprefix("git:").split("#", 1)[0] for ref in sorted(refs)).most_common())
 
 
 def stamp(at):

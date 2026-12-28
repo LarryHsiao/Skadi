@@ -31,6 +31,8 @@ An argument applies to this run only. A profile whose stored answer is `work` is
 
 Whether something is work is decided by the script: a repo under the work root, then a remote owned by an organisation in `~/.skadi/company-orgs.md` (one per line, on this machine only), then the category the project's worklog entries carry. What none of them settles is `unsorted`, and shows only under `all`.
 
+Repos are looked for up to three folders below the home folder and below the work root. One that lies deeper is not read, and no note says so.
+
 ## Workflow
 
 ### 1. Gather

@@ -8,6 +8,7 @@ the latest of each matter and, from the older ones, the sentences that say
 something is still open or has landed.
 """
 
+import os
 import re
 import subprocess
 from collections import defaultdict
@@ -94,6 +95,7 @@ def _git(repo, *args):
     return subprocess.run(
         ["git", "-C", str(repo), *args],
         capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=GIT_TIMEOUT_S, check=True,
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
     ).stdout
 
 

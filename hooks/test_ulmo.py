@@ -106,7 +106,7 @@ class ScopeTest(UlmoCase):
         ran = self.ulmo("gather", roots=f"{self.home / 'repos'}{os.pathsep}{self.home / 'job'}")
         page = self.evidence()
         self.assertEqual((True, True, False), tuple(f"/{name}#" in page for name in "abc"))
-        self.assertIn("遠端沒回應，用上次抓的資料：example.invalid/acme/a", ran.stdout)
+        self.assertIn("抓不到最新資料，用上次抓的：example.invalid/acme/a", ran.stdout)
         self.assertIn("repo 1 個", ran.stdout)
 
     def test_an_entry_under_an_hour_old_is_in_hand(self):
@@ -149,6 +149,42 @@ class WriteTest(UlmoCase):
 
     def test_write_before_gather_says_so(self):
         self.assertIn("run gather first", self.ulmo("write", draft={}).stderr)
+
+    def test_a_lost_number_record_never_deals_a_number_twice(self):
+        self.ready()
+        self.ulmo("gather")
+        self.ulmo("write", draft=self.draft())
+        (self.skadi / "ulmo" / "next-number").unlink()
+        self.ulmo("gather")
+        draft = self.draft(refs=["w2"])
+        draft["items"].append({**draft["items"][0], "number": 1, "refs": []})
+        self.assertIn("added=[2]", self.ulmo("write", draft=draft).stdout)
+
+    def test_a_lost_number_record_is_refused_while_a_list_is_out_of_view(self):
+        self.ready()
+        self.ulmo("gather")
+        self.ulmo("write", draft=self.draft(refs=["w2"]))
+        (self.skadi / "ulmo" / "next-number").unlink()
+        self.ulmo("gather", profile="work")
+        ran = self.ulmo("write", profile="work", draft=self.draft("work"))
+        self.assertEqual((1, False), (ran.returncode, "Traceback" in ran.stderr))
+        self.assertIn("the personal list may hold any number", ran.stderr)
+        self.assertIn("from a profile not locked to work", ran.stderr)
+
+    def test_a_broken_file_is_named(self):
+        self.ready()
+        self.ulmo("gather")
+        draft = self.draft()
+        for path, verb in ((self.board / "todo-personal.json", "write"), (self.board / "todo-personal.json", "gather"),
+                           (self.skadi / "ulmo" / "evidence-default.json", "write"),
+                           (self.skadi / "profiles" / "default" / "ulmo-scope.md", "gather")):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            before = path.read_bytes() if path.exists() else None
+            for text in ("{", "{}", "[]"):
+                path.write_text(text, encoding="utf-8")
+                ran = self.ulmo(verb, draft=draft)
+                self.assertEqual((1, True, False), (ran.returncode, path.name in ran.stderr, "Traceback" in ran.stderr))
+            path.write_bytes(before) if before else path.unlink()
 
     def test_a_work_run_leaves_the_personal_file_alone(self):
         self.ready()
