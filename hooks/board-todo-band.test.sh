@@ -95,6 +95,15 @@ const ticketed = html([list([item(1, { statuses: { "jira:AB-1": "In <b>Review" }
 check("a ticket's key and status stand in the row and in the detail", [2, 0],
   [count(ticketed, "<span>AB-1 In &lt;b&gt;Review</span>"), count(ticketed, "<b>Review")]);
 
+const teams = (held) => html([list([]), list([], { category: "work", teams: held })]);
+check("when Teams was read, and what was not", [true, true, false],
+  [/Teams 更新：工作 12\/2\d \d\d:30</.test(teams({ at, unread: [] })), teams({ at: "", unread: ["2 則"] }).includes("讀不到的 Teams 訊息：2 則"),
+    teams({ at: "", unread: [] }).includes("Teams")]);
+const uri = "teams:///chats/19:abc@thread.v2/messages/";
+const heard = html([list([item(1, { refs: [`${uri}1`], statuses: { [`${uri}1`]: "Ann · <b>Care", [`${uri}2`]: "Ann · <b>Care" } })])], 1);
+check("who wrote and where is told once in the row and once in the detail, never the address", [2, 0, 0],
+  [count(heard, "<span>Teams Ann · &lt;b&gt;Care</span>"), count(heard, "<b>Care"), count(heard, "19:abc")]);
+
 const { pulls, ...older } = list([item(1)]);
 check("a list written before pull requests were read still draws", true, html([older]).includes("t1"));
 const channelStamp = eval(page.match(/const channelStamp = ([^;]+);/)[1]);

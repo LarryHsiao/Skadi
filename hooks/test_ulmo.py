@@ -41,7 +41,7 @@ class UlmoCase(unittest.TestCase):
         env = {**kept, "HOME": str(self.home), "USERPROFILE": str(self.home), "ULMO_REPO_ROOTS": roots or str(self.home / "repos"),
                "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", **({"SKADI_PROFILE": profile} if profile else {})}
         return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8",
-                              env=env, input=None if draft is None else json.dumps(draft))
+                              env=env, input=draft if draft is None or isinstance(draft, str) else json.dumps(draft))
 
     def answers(self, **files):
         """Recorded forge answers; with any set, neither gh nor glab is run."""
@@ -451,6 +451,129 @@ class TicketTest(DraftCase):
         self.ulmo("gather")
         self.assertIn("jira:AB-1 FINISHED", self.evidence())
         self.assertIn("jira:AB-2 no longer assigned to you", self.evidence())
+
+
+class TeamsTest(DraftCase):
+    URI = "teams:///chats/19:abc@thread.v2/messages/{}"
+
+    def setUp(self):
+        super().setUp()
+        self.ready("work")
+
+    def message(self, number=1, days=2, **changes):
+        at = f"{datetime.now(timezone.utc) - timedelta(days=days):%Y-%m-%dT%H:%M:%SZ}"
+        return {"uri": self.URI.format(number), "from": "Ann", "where": "Care", "at": at, "text": "please look", "named": "mention", "answer": "none", **changes}
+
+    def heard(self, *messages, **changes):
+        ran = self.ulmo("teams", draft={"messages": list(messages), **changes})
+        self.assertEqual(0, ran.returncode, ran.stderr)
+        return ran.stdout
+
+    def filed(self):
+        return json.loads((self.board / "todo-work.json").read_text(encoding="utf-8"))
+
+    def listed(self, *messages):
+        self.heard(*messages)
+        self.ulmo("gather")
+        ran = self.ulmo("write", draft=self.draft(refs=[f"t{n}" for n, _ in enumerate(messages, 1)]))
+        self.assertEqual(0, ran.returncode, ran.stderr)
+
+    def test_a_message_that_names_the_user_is_shown_and_must_be_cited(self):
+        self.heard(self.message(), self.message(2, named="name", answer="later"), self.message(3, answer="reply"))
+        self.assertIn(" teams=2 ", self.ulmo("gather").stdout)
+        page = self.evidence()
+        self.assertIn("t1 [work] Ann · Care, sent ", page)
+        self.assertIn("t2 [work] Ann · Care（可能是在叫你）, you wrote there later, sent ", page)
+        self.assertIn("is in no item", self.ulmo("write", draft=self.draft()).stderr)
+
+    def test_a_list_of_ones_own_never_reads_teams(self):
+        self.heard(self.message(text="secret plan"))
+        self.assertIn("skip: scope is personal", self.ulmo("teams-ask", "personal", profile="personal").stdout)
+        self.assertEqual(1, self.ulmo("teams", "personal", profile="personal", draft={"messages": []}).returncode)
+        ran = self.ulmo("gather", "personal", profile="personal")
+        self.assertEqual((False, False), ("Teams" in ran.stdout, "secret plan" in self.evidence("personal")))
+
+    def test_the_session_is_told_from_when_whom_and_which(self):
+        self.assertIn("needs scope", self.ulmo("teams-ask", profile="fresh").stdout)
+        (self.skadi / "vor").mkdir()
+        (self.skadi / "vor" / "me.names").write_text("Lar\n\n", encoding="utf-8")
+        self.listed(self.message(), self.message(2))
+        self.heard(self.message(answer="reply"), self.message(2))
+        lines = self.ulmo("teams-ask").stdout.splitlines()
+        since = f"since={datetime.now(timezone.utc) - timedelta(days=14):%Y-%m-%dT}"
+        self.assertEqual((True, ["name=Lar", f"listed={self.URI.format(2)}"]), (lines[0].startswith(since), lines[1:]))
+
+    def test_an_answer_moves_it_to_done(self):
+        self.listed(self.message())
+        self.assertEqual("filed=1 closed=1\n", self.heard(self.message(answer="reaction")))
+        self.assertEqual(([], ["Teams 已按表情"]), (self.filed()["items"], [d["why"] for d in self.filed()["done"]]))
+        self.ulmo("gather")
+        self.assertIn("## TEAMS — messages that name the user, not answered; every id must be cited\n(none)", self.evidence())
+
+    def test_a_deleted_message_ends_its_matter(self):
+        self.listed(self.message())
+        self.assertEqual("filed=0 closed=1\n", self.heard(gone=[self.URI.format(1)]))
+        self.assertEqual((["Teams 訊息已看不到"], ""), ([d["why"] for d in self.filed()["done"]], self.ulmo("teams-ask").stdout.partition("listed=")[2]))
+        self.ulmo("gather")
+        self.assertEqual([], json.loads((self.skadi / "ulmo" / "evidence-default.json").read_text(encoding="utf-8"))["teams"]["unread"])
+
+    def test_the_next_gather_tells_how_a_listed_one_stands(self):
+        self.listed(self.message(), self.message(2), self.message(3))
+        self.heard(self.message(answer="reply"), self.message(2, answer="later"))
+        self.ulmo("gather")
+        page = self.evidence()
+        self.assertIn("Teams Ann · Care answered; Teams Ann · Care you wrote there later; Teams Ann · Care not seen this run", page)
+        teams = json.loads((self.skadi / "ulmo" / "evidence-default.json").read_text(encoding="utf-8"))["teams"]
+        self.assertEqual((True, ["1 則"]), (bool(teams["at"]), teams["unread"]))
+
+    def test_a_message_naming_a_ticket_and_its_pull_request_is_one_matter(self):
+        jira = self.home / "jira"
+        jira.mkdir()
+        (jira / "myself.json").write_text('{"accountId": "me"}', encoding="utf-8")
+        idle = f"{datetime.now(timezone.utc) - timedelta(days=40):%Y-%m-%dT%H:%M:%SZ}"
+        rows = [{"key": key, "fields": {"summary": "s", "updated": idle, "assignee": {"accountId": "me"},
+                                        "status": {"name": "Doing", "statusCategory": {"key": "indeterminate"}}}} for key in ("AB-1", "AB-2")]
+        (jira / "search.json").write_text(json.dumps({"issues": rows}), encoding="utf-8")
+        self.answers(**{"open-author": {"items": []}, "gl-user": {"username": "me"}, "gl-open-author": [], "gl-open-reviewer": [],
+                        "open-review-requested": {"items": [{"number": 7, "title": "AB-1 x", "updated_at": self.message()["at"], "user": {"login": "ann"},
+                                                             "repository_url": "https://api.github.com/repos/acme/ledger"}]}})
+        self.forge["HALBARAD_JIRA_FIXTURE_DIR"] = str(jira)
+        link = "https://github.com/Acme/ledger/pull/7"
+        self.heard(self.message(text=f"AB-1 {link}?"), self.message(2, text=link), self.message(3, text="AB-1 or AB-2?"))
+        self.ulmo("gather")
+        held = json.loads((self.skadi / "ulmo" / "evidence-default.json").read_text(encoding="utf-8"))["evidence"]
+        self.assertEqual({"t1": ["p1", "j1"], "t2": ["p1"], "t3": []}, {t: held[t]["with"] for t in ("t1", "t2", "t3")})
+
+    def test_a_reading_that_failed_is_named_and_the_list_stands(self):
+        self.listed(self.message())
+        told = {}
+        for silence in ("unread", "absent"):
+            self.assertEqual(0, self.ulmo("teams", draft={silence: "no consent"}).returncode)
+            told[silence] = "no consent" in self.ulmo("gather").stdout
+            self.assertEqual(0, self.ulmo("write", draft=self.draft(number=1, refs=[])).returncode)
+            self.assertEqual((1, ["全部"]), (len(self.filed()["items"]), self.filed()["teams"]["unread"]))
+        self.assertEqual({"unread": True, "absent": True}, told)
+
+    def test_no_reading_or_an_old_one_is_told_in_the_chat(self):
+        self.assertIn("note: 這次沒有讀 Teams：一小時內沒有讀過", self.ulmo("gather").stdout)
+        self.heard(self.message())
+        path = self.skadi / "ulmo" / "teams-default.json"
+        held = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**held, "at": self.message()["at"]}), encoding="utf-8")
+        ran = self.ulmo("gather")
+        self.assertEqual((True, True), ("note: 這次沒有讀 Teams" in ran.stdout, " teams=0 " in ran.stdout))
+        self.ulmo("write", draft=self.draft())
+        self.assertEqual({"at": "", "unread": []}, self.filed()["teams"])
+
+    def test_a_search_cut_short_is_told_on_the_board(self):
+        self.heard(cut=True)
+        self.assertIn("note: Teams 的訊息太多，只看了一部分", self.ulmo("gather").stdout)
+
+    def test_a_bad_reading_is_refused_whole(self):
+        for bad, expected in (("{", "not JSON"), ([], "must be an object"), ({"messages": [self.message(answer="maybe")]}, "`answer` must be one of")):
+            ran = self.ulmo("teams", draft=bad)
+            self.assertEqual((1, True), (ran.returncode, expected in ran.stderr), ran.stderr)
+        self.assertFalse((self.skadi / "ulmo" / "teams-default.json").exists())
 
 
 if __name__ == "__main__":

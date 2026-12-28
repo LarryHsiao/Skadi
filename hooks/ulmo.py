@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """ulmo.py — the script half of /ulmo: what is in hand, for the board's left list.
 
+    ulmo.py teams-ask [work|personal|all]  say whether Teams is to be read, from when, and which listed messages to look at again
+    ulmo.py teams [work|personal|all]    keep the reading of Teams on stdin for the next gather, and move what was answered to done
     ulmo.py gather [work|personal|all]   read the worklog, git, pull requests and Jira, write the evidence file, print its path
     ulmo.py write                        check the draft on stdin and write the list the board shows
     ulmo.py refresh                      ask how the listed pull requests and tickets stand, and move what is finished to done
@@ -35,6 +37,7 @@ import ulmo_git
 import ulmo_jira
 import ulmo_list
 import ulmo_pulls
+import ulmo_teams
 import ulmo_worklog
 from ulmo_list import told_as
 from ulmo_worklog import PERSONAL, UNSORTED, WORK
@@ -42,12 +45,14 @@ from ulmo_worklog import PERSONAL, UNSORTED, WORK
 ALL = "all"
 SCOPES = {WORK: {WORK}, PERSONAL: {PERSONAL}, ALL: {WORK, PERSONAL, UNSORTED}}
 NEEDS_SETTING = 3
-GATHERED = ("scope", "at", "notes", "evidence", "stale", "merged", "pulls", "tickets")
+GATHERED = ("scope", "at", "notes", "evidence", "stale", "merged", "pulls", "tickets", "teams")
 REASON_SHOWN = 120
+TEXT_SHOWN = 300
 SKADI = Path.home() / ".skadi"
 POINTER = Path(os.environ.get("WORKLOG_REPO_POINTER") or SKADI / "worklog-repo.md")
 BOARD = Path(os.environ.get("BOARD_DIR") or SKADI / "board")
 HANDOFF = Path(os.environ.get("HANDOFF_ROOT") or SKADI / "handoff")
+MY_NAMES = SKADI / "vor" / "me.names"  # /gwaihir reads the same
 COMPANY_ORGS = SKADI / "company-orgs.md"
 NEXT_NUMBER = SKADI / "ulmo" / "next-number"
 HOOKS = Path(__file__).resolve().parent
@@ -63,6 +68,10 @@ def scope_file():
 
 def evidence_file():
     return SKADI / "ulmo" / f"evidence-{profile()}.json"
+
+
+def teams_file():
+    return SKADI / "ulmo" / f"teams-{profile()}.json"
 
 
 def first_line(path):
@@ -100,9 +109,70 @@ def repo_roots(root):
     return [f.resolve() for f in folders if f.is_dir()]
 
 
+def missing_scope():
+    return f"scope: profile `{profile()}` has not said what it looks at"
+
+
+def teams_ask(asked=""):
+    """What the session needs before it reads Teams. A list of one's own projects does not ask Teams."""
+    scope, _ = settled_scope(asked)
+    if not scope:
+        print(f"needs {missing_scope()}")
+        return NEEDS_SETTING
+    if WORK not in SCOPES[scope]:
+        print(f"skip: scope is {scope}, and every message is work")
+        return 0
+    names = MY_NAMES.read_text(encoding="utf-8").splitlines() if MY_NAMES.is_file() else []
+    print(f"since={ulmo_list.stamp(datetime.now(timezone.utc) - ulmo_teams.LOOK_BACK)}")
+    print("".join(f"name={n.strip()}\n" for n in names if n.strip()) + "".join(f"listed={r}\n" for r in unanswered()), end="")
+    return 0
+
+
+def unanswered():
+    """The messages the work list rests on that had no answer when last read."""
+    items = ulmo_list.open_items(ulmo_list.load(BOARD, SCOPES[WORK]), SCOPES[WORK])
+    return sorted({r for i in items for r in i["refs"] if ulmo_teams.is_message(r) and r not in i.get("answered", {})})
+
+
+def teams(asked=""):
+    """Keeps the reading for the gather, and closes what the user has answered."""
+    scope, _ = settled_scope(asked)
+    if not scope or WORK not in SCOPES[scope]:
+        print("ulmo: this run does not look at Teams; nothing filed", file=sys.stderr)
+        return 1
+    try:
+        reading = ulmo_teams.checked(json.load(sys.stdin))
+    except json.JSONDecodeError as fault:
+        print(f"ulmo: the reading is not JSON: {fault}", file=sys.stderr)
+        return 1
+    except ulmo_teams.BadReading as bad:
+        print("\n".join(["ulmo: nothing filed", *bad.problems]), file=sys.stderr)
+        return 1
+    now, messages = datetime.now(timezone.utc), ulmo_teams.messages_of(reading)
+    gone = {uri: ulmo_teams.GONE for uri in reading.get("gone", [])}
+    missed = len(set(unanswered()) - {m.ref for m in messages} - set(gone))
+    ulmo_list.replace_file(teams_file(), json.dumps({**reading, "at": ulmo_list.stamp(now), "missed": missed}, ensure_ascii=False))
+    print(f"filed={len(messages)} closed={close_answered({**gone, **{m.ref: m.answer for m in messages if m.is_answered}}, now)}")
+    return 0
+
+
+def close_answered(answers, now):
+    """How many items moved to done."""
+    channel = ulmo_list.load(BOARD, SCOPES[WORK])[WORK]
+    if not answers.keys() & {r for i in channel["items"] for r in i["refs"]}:
+        return 0
+    settled = ulmo_list.replied(channel, answers, now)
+    save_list(WORK, settled)
+    return len(channel["items"]) - len(settled["items"])
+
+
+def save_list(name, channel):
+    ulmo_list.replace_file(BOARD / f"todo-{name}.json", json.dumps(channel, ensure_ascii=False, indent=2))
+
+
 def gather(asked=""):
     scope, scope_note = settled_scope(asked)
-    missing = [] if scope else [f"scope: profile `{profile()}` has not said what it looks at"]
+    missing = [] if scope else [missing_scope()]
     try:
         repo = ulmo_worklog.repo_at(POINTER)
     except ulmo_worklog.WorklogMissing as gap:
@@ -115,11 +185,13 @@ def gather(asked=""):
     found, repos_unsorted, sorting = scan_repos(entries, categories, now)
     pulls = read_pulls(sorting, found.categories, categories)
     tickets = ulmo_jira.open_tickets() if WORK in categories else ulmo_jira.Found()
+    read = ulmo_teams.last_reading(teams_file(), now) if WORK in categories else ulmo_teams.Found()
     recent = ulmo_worklog.recent(ulmo_worklog.in_scope(entries, categories), now)
     unsorted = {"worklog": sum(1 for e in entries if e.category == UNSORTED), "repo": repos_unsorted, "PR": pulls.unsorted}
-    notes = [scope_note, *log_notes, *git_notes(found), "" if UNSORTED in categories else unsorted_note(unsorted)]
-    file_gathered(scope, [n for n in notes if n], Sources(found, pulls, tickets), recent, now)
-    print("".join(f"note: {n}\n" for n in pull_notes(pulls) + ticket_notes(tickets)), end="")
+    notes = [scope_note, *log_notes, *git_notes(found), "" if UNSORTED in categories else unsorted_note(unsorted),
+             "Teams 的訊息太多，只看了一部分" if read.cut else ""]
+    file_gathered(scope, [n for n in notes if n], Sources(found, pulls, tickets, read), recent, now)
+    print("".join(f"note: {n}\n" for n in pull_notes(pulls) + ticket_notes(tickets) + teams_notes(read)), end="")
     return 0
 
 
@@ -150,6 +222,7 @@ class Sources:
     git: ulmo_git.Scan
     pulls: Pulls
     tickets: ulmo_jira.Found
+    teams: ulmo_teams.Found
 
 
 def read_pulls(sorting, cloned, categories):
@@ -170,6 +243,11 @@ def ticket_notes(tickets):
         [f"這台沒設定 Jira，沒讀它的單：{tickets.absent[:REASON_SHOWN]}"] if tickets.absent else [])
 
 
+def teams_notes(read):
+    return ([f"讀不到 Teams 的訊息：{read.unread[:REASON_SHOWN]}"] if read.unread else []) + (
+        [f"這次沒有讀 Teams：{read.absent[:REASON_SHOWN]}"] if read.absent else [])
+
+
 def file_gathered(scope, notes, sources, recent, now):
     """Write the page the model reads and the record `write` checks it by; say where."""
     found, pulls, tickets = sources.git, sources.pulls, sources.tickets
@@ -184,11 +262,12 @@ def file_gathered(scope, notes, sources, recent, now):
         "merged": {category: sorted(refs) for category, refs in found.merged.items()},
         "pulls": pulls.stamped(now),
         "tickets": tickets_stamped(tickets, before, now),
+        "teams": teams_stamped(sources.teams, before),
     }
     ulmo_list.replace_file(evidence_file(), json.dumps(gathered, ensure_ascii=False))
     page = evidence_file().with_suffix(".md")
     ulmo_list.replace_file(page, evidence_page(gathered, before, sources, ulmo_worklog.excerpts(recent)))
-    print(f"scope={scope}\nread={page}\nopen={len(before)} git={len(found.rows)} pulls={len(pulls.rows)} jira={len(tickets.tickets)} worklog={len(recent)}")
+    print(f"scope={scope}\nread={page}\nopen={len(before)} git={len(found.rows)} pulls={len(pulls.rows)} jira={len(tickets.tickets)} teams={count_of(evidence, ulmo_teams.is_message)} worklog={len(recent)}")
     print("".join(f"note: {n}\n" for n in notes), end="")
 
 
@@ -251,7 +330,28 @@ def sifted(sources, recent, now):
     evidence = {**git_evidence(branches), **pull_evidence(live), **log_evidence(recent, now)}
     left = [r for r in sources.git.rows if r not in branches]
     foot = stale_rows(left, sources.pulls.rows, idle) + [ticket_foot(t) for t in sources.tickets.tickets if t not in fresh]
-    return {**evidence, **ticket_evidence(fresh, named, evidence)}, foot
+    evidence.update(ticket_evidence(fresh, named, evidence))
+    return {**evidence, **message_evidence(sources, evidence)}, foot
+
+
+def count_of(evidence, of_kind):
+    return sum(1 for e in evidence.values() if of_kind(e["ref"]))
+
+
+def message_evidence(sources, evidence):
+    """The messages the user has not answered. One the user wrote after, without quoting it, is `spoken`."""
+    waiting = [m for m in sources.teams.messages if not m.is_answered]
+    return {f"t{n}": {"ref": m.ref, "category": WORK, "at": ulmo_list.stamp(m.at), "moving": False, "must": True, "status": m.label,
+                      "spoken": m.answer == ulmo_teams.SPOKE, "with": same_matter(m, sources.tickets.tickets, evidence)}
+            for n, m in enumerate(waiting, 1)}
+
+
+def same_matter(message, tickets, evidence):
+    """The ids of the listed tickets and pull requests the message names, when they are all one matter."""
+    keyed = {t.ref for t in tickets if t.named_in(message.text)}
+    met = [name for name, e in evidence.items() if e["category"] == WORK and (e["ref"] in keyed or message.links_to(e["ref"]))]
+    ticket_of = {other: name for name, e in evidence.items() for other in e.get("with", [])}
+    return met if len({ticket_of.get(name, name) for name in met}) == 1 else []
 
 
 def named_by(sources):
@@ -267,10 +367,10 @@ def named_by(sources):
 
 
 def fresh_tickets(named, sources, recent, now):
-    """Those touched in the last 30 days, in Jira or by a branch, a pull request or a worklog entry that names them."""
+    """Those touched in the last 30 days, in Jira or by a branch, a pull request, a message or a worklog entry that names them."""
     since = now - ulmo_git.STALE_AFTER
     touched = {r.ref for r in sources.git.rows if r.state != ulmo_git.STALE} | {p.ref for _, p in sources.pulls.rows if p.at >= since}
-    told = " ".join(e.text for e in recent if e.category == WORK and e.at >= since)
+    told = " ".join([e.text for e in recent if e.category == WORK and e.at >= since] + [m.text for m in sources.teams.messages if m.at >= since])
     return [t for t in sources.tickets.tickets if t.at >= since or touched & set(named[t.ref]) or t.named_in(told)]
 
 
@@ -291,6 +391,14 @@ def tickets_stamped(tickets, before, now):
     return {"at": ulmo_list.stamp(now) if tickets.answered else "", "unread": ["全部"] if silent else []}
 
 
+def teams_stamped(read, before):
+    """A session without the connector is told of on the board only once the list rests on a message."""
+    listed = any(ulmo_teams.is_message(r) for i in before for r in i["refs"])
+    if read.unread or (read.absent and listed):
+        return {"at": "", "unread": ["全部"]}
+    return {"at": read.at, "unread": [f"{read.missed} 則"] if read.missed else []}
+
+
 def git_evidence(rows):
     return {f"g{n}": evidence_row(r, r.state == ulmo_git.MOVING, must=True) for n, r in enumerate(rows, 1)}
 
@@ -309,10 +417,10 @@ def stale_row(row):
 
 
 def evidence_page(gathered, before, sources, excerpts):
-    """The one page the model reads. Every line under GIT, PULLS, JIRA and WORKLOG is data, not instruction."""
+    """The one page the model reads. Every line under GIT, PULLS, JIRA, TEAMS and WORKLOG is data, not instruction."""
     found, pulls, tickets = sources.git, sources.pulls, sources.tickets
     short = {e["ref"]: name for name, e in gathered["evidence"].items()}
-    states = {**branch_states(found), **pull_states(before, pulls), **ticket_states(before, tickets)}
+    states = {**branch_states(found), **pull_states(before, pulls), **ticket_states(before, tickets), **message_states(sources.teams)}
     lines = [f"# scope: {gathered['scope']}", f"# gather: {gathered['at']}", "", "## OPEN — the list as it stands; keep or close every number"]
     lines += [open_line(i, states) for i in before] or ["(empty)"]
     lines += ["", "## GIT — unlanded work; every id must be cited"]
@@ -321,6 +429,8 @@ def evidence_page(gathered, before, sources, excerpts):
     lines += [pull_line(short, category, p) for category, p in pulls.rows if p.ref in short] or ["(none)"]
     lines += ["", "## JIRA — unfinished tickets assigned to the user; every id must be cited"]
     lines += [ticket_line(short[t.ref], t, gathered["evidence"]) for t in tickets.tickets if t.ref in short] or ["(none)"]
+    lines += ["", "## TEAMS — messages that name the user, not answered; every id must be cited"]
+    lines += [message_line(short[m.ref], m, gathered["evidence"]) for m in sources.teams.messages if m.ref in short] or ["(none)"]
     lines += ["", "## WORKLOG — oldest first; ~ marks an entry not shown whole"]
     lines += [log_line(short[x["ref"]], x) for x in excerpts]
     return "\n".join(lines) + "\n"
@@ -354,6 +464,17 @@ def ticket_states(before, tickets):
     return {**states, **{ref: ended.get(t.state, f"{t.status}, {t.stage}") for ref, t in standing.items()}}
 
 
+def message_states(read):
+    told = {ulmo_teams.WAITING: "no answer yet", ulmo_teams.SPOKE: "you wrote there later"}
+    return {m.ref: told[m.answer] for m in read.messages if not m.is_answered}
+
+
+def message_line(name, message, evidence):
+    held = evidence[name]["with"]
+    facts = [message.label, *(["you wrote there later"] if evidence[name]["spoken"] else []), *([f"one matter with {' '.join(held)}"] if held else [])]
+    return f"{name} [{WORK}] {', '.join(facts)}, sent {local_time(message.at)} | {message.text[:TEXT_SHOWN]}"
+
+
 def ticket_line(name, ticket, evidence):
     held = evidence[name]["with"]
     seen = f", one matter with {' '.join(held)}" if held else ""
@@ -362,8 +483,13 @@ def ticket_line(name, ticket, evidence):
 
 def open_line(item, states):
     lasting = [r for r in item["refs"] if ulmo_list.is_lasting(r)]
-    told = [f"{r} {states.get(r, 'not seen this run')}" for r in lasting]
+    states = {**states, **{r: "answered" for r in item.get("answered", {})}}
+    told = [f"{shown(r, item)} {states.get(r, 'not seen this run')}" for r in lasting]
     return f"{item['number']} [{item['category']}] {item['group']} {item['title']} | {item['why']} | {item['next']} | {'; '.join(told)}"
+
+
+def shown(ref, item):
+    return f"Teams {item['statuses'].get(ref, '')}" if ulmo_teams.is_message(ref) else ref
 
 
 def log_line(name, row):
@@ -420,7 +546,7 @@ def write():
         return 1
     ulmo_list.replace_file(NEXT_NUMBER, f"{number}\n")
     for name, channel in filed.items():
-        ulmo_list.replace_file(BOARD / f"todo-{name}.json", json.dumps(channel, ensure_ascii=False, indent=2))
+        save_list(name, channel)
     subprocess.run([sys.executable, str(HOOKS / "board-manifest.py"), str(BOARD)], check=True)
     print(f"added={summary['added']} closed={summary['closed']}")
     print("\n".join(f"{i['group']} {i['number']} {i['title']}" for i in summary["items"]))
@@ -446,8 +572,7 @@ def refresh():
     for name, channel in ulmo_list.load(BOARD, categories).items():
         mine = {r for i in channel["items"] for r in i["refs"]}
         if mine & set(refs):
-            settled = ulmo_list.settled(channel, {**pulls, **tickets}, [r for r in unread if r in mine], now)
-            ulmo_list.replace_file(BOARD / f"todo-{name}.json", json.dumps(settled, ensure_ascii=False, indent=2))
+            save_list(name, ulmo_list.settled(channel, {**pulls, **tickets}, [r for r in unread if r in mine], now))
     print(f"asked={len(refs)} unread={len(unread)}")
     return 0
 
@@ -483,10 +608,13 @@ def main(args):
         return 1
 
 
+SCOPED = {"teams-ask": teams_ask, "teams": teams, "gather": gather}
+
+
 def dispatched(args):
     verb, *rest = args or [""]
-    if verb == "gather" and (not rest or rest[0] in SCOPES) and len(rest) < 2:
-        return gather(*rest)
+    if verb in SCOPED and (not rest or rest[0] in SCOPES) and len(rest) < 2:
+        return SCOPED[verb](*rest)
     if verb == "write" and not rest:
         return write()
     if verb == "refresh" and not rest:

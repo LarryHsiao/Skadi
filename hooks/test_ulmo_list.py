@@ -27,7 +27,7 @@ def item(**changes):
 
 
 def gathered(evidence, **changes):
-    return {"scope": "all", "at": GATHER, "notes": [], "evidence": evidence, "stale": [], "merged": {}, "pulls": {"at": GATHER, "unread": []}, "tickets": {"at": GATHER, "unread": []}, **changes}
+    return {"scope": "all", "at": GATHER, "notes": [], "evidence": evidence, "stale": [], "merged": {}, "pulls": {"at": GATHER, "unread": []}, "tickets": {"at": GATHER, "unread": []}, "teams": {"at": GATHER, "unread": []}, **changes}
 
 
 class ListCase(unittest.TestCase):
@@ -197,6 +197,78 @@ class OneMatterTest(ListCase):
     def test_ones_own_list_never_speaks_of_jira(self):
         self.run_once([], {}, tickets={"at": GATHER, "unread": ["全部"]})
         self.assertEqual((["全部"], {"at": "", "unread": []}), (self.channels["work"]["tickets"]["unread"], self.channels["personal"]["tickets"]))
+
+
+MSG, OTHER = "teams:///chats/c/messages/1", "teams:///chats/c/messages/2"
+
+
+class MessageTest(ListCase):
+    def heard(self, ref=MSG, spoken=False, **changes):
+        return {**proof(ref, "work", must=True), "status": "Ann · Care", "spoken": spoken, "with": [], **changes}
+
+    def listed(self, evidence, **changes):
+        self.run_once([item(refs=list(evidence), **changes)], evidence)
+        return self.items("work")[0]
+
+    def replied(self, **answers):
+        refs = {"one": MSG, "two": OTHER}
+        self.channels["work"] = ulmo_list.replied(self.channels["work"], {refs[n]: a for n, a in answers.items()}, NOW)
+        return self.channels["work"]
+
+    def test_who_wrote_and_where_is_filed(self):
+        self.assertEqual({MSG: "Ann · Care"}, self.listed({"t1": self.heard()})["statuses"])
+
+    def test_answered_messages_close_the_matter_and_say_how(self):
+        cases = {("reply",): "Teams 已回覆", ("reaction",): "Teams 已按表情", ("reply", "reaction"): "Teams 已回覆、已按表情", ("gone",): "Teams 訊息已看不到"}
+        for ways, expected in cases.items():
+            self.setUp()
+            self.listed({f"t{n}": self.heard(ref) for n, (ref, _) in enumerate(zip((MSG, OTHER), ways))})
+            channel = self.replied(**dict(zip(("one", "two"), ways)))
+            self.assertEqual(([], [expected]), (channel["items"], [d["why"] for d in channel["done"]]))
+
+    def test_one_of_two_answered_is_kept_and_remembered(self):
+        self.listed({"t1": self.heard(), "t2": self.heard(OTHER)})
+        kept = self.replied(one="reply")["items"][0]
+        self.assertEqual(({MSG: "reply"}, False), (kept["answered"], kept["maybe_done"]))
+        self.assertEqual(["Teams 已回覆、已按表情"], [d["why"] for d in self.replied(two="reaction")["done"]])
+
+    def test_an_answer_does_not_end_work_that_was_not_looked_at(self):
+        beside = {"w1": (proof("worklog:x", "work"), True), "j1": (proof("jira:A-1", "work", must=True), False), "g1": (proof("git:h/r#b", "work", must=True), False)}
+        for name, (other, expected) in beside.items():
+            self.setUp()
+            self.listed({"t1": self.heard(), name: other})
+            self.assertEqual([expected], [i["maybe_done"] for i in self.replied(one="reply")["items"]], name)
+
+    def test_an_unanswered_message_is_not_closed_unless_another_item_takes_it(self):
+        self.listed({"t1": self.heard()})
+        expected = ["done 1: a Teams message in it has no answer yet: keep it, with `maybe_done` if the rest is finished"]
+        self.assertEqual(expected, self.refusal([], {}, done=[{"number": 1, "why": "x"}]))
+        self.run_once([item(refs=["j1", "t1"])], {"j1": proof("jira:A-1", "work", must=True), "t1": self.heard()}, done=[{"number": 1, "why": "併入"}])
+        self.assertEqual([2], [i["number"] for i in self.items("work")])
+
+    def test_a_later_word_there_marks_it_unless_another_message_waits(self):
+        self.assertTrue(self.listed({"t1": self.heard(spoken=True)})["maybe_done"])
+        self.setUp()
+        self.assertFalse(self.listed({"t1": self.heard(spoken=True), "t2": self.heard(OTHER)})["maybe_done"])
+        self.setUp()
+        self.assertTrue(self.listed({"t1": self.heard(spoken=True), "j1": proof("jira:A-1", "work", must=True)})["maybe_done"])
+
+    def test_the_timer_waits_for_the_answer(self):
+        evidence = {"t1": self.heard(), "p1": proof("pr:h/r#1", "work", must=True)}
+        merged = {"pr:h/r#1": pull("pr:h/r#1", "merged")}
+        self.listed(evidence)
+        kept = ulmo_list.settled(self.channels["work"], merged, [], NOW)
+        self.assertEqual([True], [i["maybe_done"] for i in kept["items"]])
+        self.replied(one="reply")
+        self.assertEqual(["PR 已合併"], [d["why"] for d in ulmo_list.settled(self.channels["work"], merged, [], NOW)["done"]])
+
+    def test_an_item_without_its_number_is_known_by_its_message(self):
+        self.listed({"t1": self.heard()})
+        self.assertEqual(1, self.listed({"t1": self.heard()}, title="again")["number"])
+
+    def test_only_the_work_list_speaks_of_teams(self):
+        self.run_once([], {}, teams={"at": GATHER, "unread": ["全部"]})
+        self.assertEqual((["全部"], ulmo_list.UNASKED), (self.channels["work"]["teams"]["unread"], self.channels["personal"]["teams"]))
 
 
 class GroupTest(ListCase):

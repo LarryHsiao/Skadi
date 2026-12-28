@@ -727,6 +727,10 @@
         font-size: 0.74rem;
         color: var(--accent);
       }
+      .tdmeta span {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
       .tdmeta .maybe {
         color: var(--red);
       }
@@ -976,13 +980,13 @@
 
       function todoSource(ref) {
         const log = /^worklog:([^/]+)/.exec(ref);
-        return log ? "worklog " + todoClock(log[1]) : ref.replace(/^git:/, "git ").replace(/^[pm]r:/, "PR ").replace(/^jira:/, "Jira ");
+        return log ? "worklog " + todoClock(log[1]) : ref.replace(/^git:/, "git ").replace(/^[pm]r:/, "PR ").replace(/^jira:/, "Jira ").replace(/^teams:.*/, "Teams");
       }
 
       function todoMeta(i, now) {
         const maybe = i.maybe_done ? `<span class="maybe">可能已收尾</span>` : "";
-        const tickets = Object.entries(i.statuses ?? {}).map(([ref, status]) => `<span>${esc(`${ref.replace(/^jira:/, "")} ${status}`)}</span>`);
-        return `<span class="tdmeta">${tickets.join("")}<span>${esc(i.size)}</span><span>${esc(TODO_CATEGORIES[i.category])}</span><span>放 ${todoIdle(i.at, now)}</span><span>球：${esc(i.ball)}</span>${maybe}</span>`;
+        const told = Object.entries(i.statuses ?? {}).map(([ref, status]) => `<span>${esc(`${ref.replace(/^jira:/, "").replace(/^teams:.*/, "Teams")} ${status}`)}</span>`);
+        return `<span class="tdmeta">${[...new Set(told)].join("")}<span>${esc(i.size)}</span><span>${esc(TODO_CATEGORIES[i.category])}</span><span>放 ${todoIdle(i.at, now)}</span><span>球：${esc(i.ball)}</span>${maybe}</span>`;
       }
 
       function todoDetailHtml(i, now) {
@@ -1050,9 +1054,9 @@
       function todoListHtml(lists, picked, opened, now) {
         const items = todoItems(lists);
         const stamps = lists.map((c) => `${TODO_CATEGORIES[c.category]} ${todoClock(c.updated)}`).join(" · ");
-        const work = lists.filter((c) => c.category === "work"); // every ticket is work
-        const asked = todoAskedHtml("PR 更新", lists, "pulls") + todoAskedHtml("Jira 更新", work, "tickets");
-        const told = [...lists.flatMap((c) => c.notes), ...todoUnread("讀不到的 PR", lists, "pulls"), ...todoUnread("讀不到的 Jira 單", work, "tickets")];
+        const work = lists.filter((c) => c.category === "work"); // every ticket and message is work
+        const asked = todoAskedHtml("PR 更新", lists, "pulls") + todoAskedHtml("Jira 更新", work, "tickets") + todoAskedHtml("Teams 更新", work, "teams");
+        const told = [...lists.flatMap((c) => c.notes), ...todoUnread("讀不到的 PR", lists, "pulls"), ...todoUnread("讀不到的 Jira 單", work, "tickets"), ...todoUnread("讀不到的 Teams 訊息", work, "teams")];
         const notes = [...new Set(told)].map((n) => `<div class="tdnote">${esc(n)}</div>`).join("");
         const body = items.some((i) => i.group !== "stale")
           ? TODO_GROUPS.map((g) => todoGroupHtml(g, items, picked, opened, now)).join("")
