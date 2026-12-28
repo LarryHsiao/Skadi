@@ -217,9 +217,11 @@ committing it.
 
 **`~/.skadi/voice/blog/`** holds a few posts you wrote yourself, as `.md` or
 `.txt`. `/findegil` reads the three most recent in the post's language and
-copies only their cadence (sentence length, connectives, how often you hedge),
-never their facts. Without it, `/findegil` writes from its rule alone. It stays
-out of this repo for the same reason as `tone-external.md`.
+copies only their voice (sentence length, connectives, how often you say "I"),
+never their facts; on voice they win over its rule. A repo whose `CLAUDE.md` names
+its own samples under *Writing Voice* is used first. With neither, `/findegil`
+writes from its rule alone. The folder stays out of this repo for the same reason
+as `tone-external.md`.
 
 **`~/.skadi/profiles/<profile>/subagent-runner.md`** lists the outside AI tools
 a session in that profile hands delegated work to before it spends its own quota
