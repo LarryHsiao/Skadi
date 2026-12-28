@@ -244,6 +244,21 @@ same change.
 
 Then run `/install`, as for any change to the live config.
 
+## When a script under `hooks/` is added, renamed, or removed
+
+Handbook chapter IX (`handbook/hooks.html`) lists every script under `hooks/`
+except the tests. Settle its row in the same change.
+
+- **Where** — a new script gets a row in the section it serves, or joins the row
+  of its family (`earendil`, `earendil_ios`).
+- **Name** — the file name without its extension, spelled as the file is:
+  `skill_edges`, not `skill-edges`. A mention in a row's prose does not count.
+- **Purpose** — one sentence, taken from the script's own header.
+
+Then run `python3 hooks/test_handbook_hooks.py`. It runs the lint,
+`hooks/handbook_hooks.py`, which fails when a script is not listed or a listed
+name is no file. The repo has no CI, so nothing runs it for you.
+
 ## Handbook figures
 
 `previews/ithildin-report-top.png` and `previews/ithildin-report-docked.png` are
