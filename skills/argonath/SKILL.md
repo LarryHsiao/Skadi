@@ -1,6 +1,6 @@
 ---
 name: argonath
-description: Use when the user runs /argonath [project] [--quick]. Default mode weighs the about-to-be-pushed diff; the `project` verb weighs the standing project tree instead. Runs the project's lint/format/build/test toolchain, scans for secrets, dry-runs the merge against the resolved target branch and probes it for semantic-drift risk the textual merge cannot see — escalating to a real test run on the merged tree, in a throwaway worktree, when that probe fires (all three diff mode only) — then invokes /nazgul and /mithrandir as advisory rows. Aggregates everything into one Pass / Hold verdict. Report only — never runs `git push`.
+description: Use when the user runs /argonath [project] [--quick] [--target <branch>] [--no-verdict]. Default mode weighs the about-to-be-pushed diff; the `project` verb weighs the standing project tree instead. Runs the project's lint/format/build/test toolchain, scans for secrets, dry-runs the merge against the resolved target branch and probes it for semantic-drift risk the textual merge cannot see — escalating to a real test run on the merged tree, in a throwaway worktree, when that probe fires (all three diff mode only) — then invokes /nazgul and /mithrandir as advisory rows. Aggregates everything into one Pass / Hold verdict. Report only — never runs `git push`.
 purpose: Weighs a diff or the project tree against lint, build, test, secrets, and advisory checks before a push.
 user_invocable: true
 stage: weigh
@@ -13,11 +13,13 @@ The twin pillars at the river-gate. Before code crosses, render a verdict on whe
 
 ## Argument Parsing
 
-Arguments: `/argonath [project] [--quick]`
+Arguments: `/argonath [project] [--quick] [--target <branch>] [--no-verdict]`
 
 - No verb → diff mode. Weighs the about-to-be-pushed diff (`@{upstream}..HEAD`). Full run includes artefacts + secret scan + merge check + advisory rows.
 - `project` verb → project mode. Weighs the standing project tree, not a diff. Useful on master/main, on a fully pushed branch, or when no commits have been made yet.
 - `--quick` → skip the two sub-skill advisory rows (Rubric, Verdict) and the merged-tests escalation. Faster; only artefact commands, the secret scan, and (diff mode) the merge check and the drift probe. The drift probe survives `--quick` because it costs a `rev-list` and two name-only diffs, not a sub-skill dispatch — it still reports the risk, it just does not act on it.
+- `--target <branch>` → diff mode only: the branch the work will merge into, used by every step that reads a target instead of the default order. It resolves to the first of `<branch>`, `origin/<branch>` that stands locally; if neither does, stop before any step runs: *Cannot find `<branch>` — neither it nor `origin/<branch>` stands in this repo.* Never fall back to the default order. Strip the flag and its value before reading the verb. With `project`, stop: *`--target` names a merge; project mode has none.*
+- `--no-verdict` → skip the Verdict row, for a caller that has already run `/mithrandir branch` or was told not to. Changes nothing under `--quick` or `project`, where that row does not run anyway.
 
 ## Workflow
 
@@ -72,7 +74,7 @@ If `test_scope` is `changed`, the project's test command runs as configured — 
 
 ### 4. Secret scan
 
-Diff mode — resolve the target here, by step 5's order: run that `rev-parse` chain and pass the **name** that resolved (`master`, `main`, or `origin/HEAD`), not the SHA it prints. If none resolves, call the hook with no argument:
+Diff mode — resolve the target here, by step 5's order: run that `rev-parse` chain and pass the **name** that resolved (`master`, `main`, or `origin/HEAD`; under `--target`, `<branch>` or `origin/<branch>`), not the SHA it prints. If none resolves, call the hook with no argument:
 
 ```bash
 ~/.claude/hooks/argonath-secrets.sh <target>
@@ -92,7 +94,9 @@ Returns JSON `{ok, count, hits, note}`. In diff mode the scanned range is everyt
 
 Project mode has no other branch to merge into — render the row `⚪ skipped — no project mode`, the same shape as the Verdict row, and skip the rest of this section.
 
-Diff mode resolves the target the same way `/mithrandir` already does — the first of `master`, `main`, `origin/HEAD` that exists locally:
+With `--target`, use the branch resolved under *Argument Parsing*.
+
+Without the flag, diff mode resolves the target the same way `/mithrandir` already does — the first of `master`, `main`, `origin/HEAD` that exists locally:
 
 ```bash
 git rev-parse --verify --quiet master \
@@ -173,7 +177,8 @@ Invoke the two existing skills as sub-skills via the Skill tool, but fold each i
   - Diff mode → invoke `/nazgul` (default verb, scope=diff). Read its pass/fail tally; render `<P> pass · <F> fail`.
   - Project mode → invoke `/nazgul project`. Same row shape.
 - **Verdict** —
-  - Diff mode → invoke `/mithrandir branch`. Read the tier (`sound` / `wavering` / `off`) and the one-line reasoning paragraph; render `<tier> — <≤60-char excerpt>`.
+  - `--no-verdict` → do not invoke `/mithrandir`; render the row as `⚪ skipped — --no-verdict`.
+  - Diff mode → invoke `/mithrandir branch`, adding `--base <branch>` when `--target <branch>` was given. Read the tier (`sound` / `wavering` / `off`) and the one-line reasoning paragraph; render `<tier> — <≤60-char excerpt>`.
   - Project mode → `/mithrandir` has no project verb, so render the row as `⚪ skipped — no project mode`.
 
 If either errors out, render its row as `⚠  unavailable — <short reason>` and continue.
@@ -235,7 +240,7 @@ Symbols:
 
 - `✅` — passed (`ok: true`)
 - `🚫` — failed (`ok: false`)
-- `⚪` — skipped (no command, no project-mode counterpart, no resolvable merge target, or `--quick` mode for advisory rows)
+- `⚪` — skipped (no command, no project-mode counterpart, no resolvable merge target, `--no-verdict`, or `--quick` mode for advisory rows)
 - `⚠ ` — advisory tier below `sound` / unavailable, or a drift risk signal
 
 Header line carries: `<branch> · <ahead-state> · stack: <stack>` and `(via .skadi/argonath.yaml)` when relevant. In project mode, append ` · mode: project` after the stack name so the scope is plain.

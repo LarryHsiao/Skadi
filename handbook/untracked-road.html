@@ -185,7 +185,7 @@ graph TD
       DURIN --> MORIA["/moria<br/>cross-repo mend patrol"]
     end
 
-    MERGE_STEP["/celebrant<br/>merge, push, prune the branch"]
+    MERGE_STEP["/celebrant<br/>review, merge, push, prune the branch"]
     SIRION["/sirion<br/>the whole road in one call"]
 
     subgraph OPS["Daily / upkeep"]
@@ -273,7 +273,7 @@ graph TD
       DURIN --> MORIA["/moria<br/>跨倉庫 mend 巡邏"]
     end
 
-    MERGE_STEP["/celebrant<br/>合併、推送、清理分支"]
+    MERGE_STEP["/celebrant<br/>審查、合併、推送、清理分支"]
     SIRION["/sirion<br/>一次走完整條路"]
 
     subgraph OPS["日常／維運"]
@@ -373,11 +373,16 @@ graph TD
             and across repos.
           </li>
           <li>
-            <b>Merge</b> — <span class="name">/celebrant</span> completes a
-            <code>--no-ff</code> merge, pushes, and prunes the branch.
+            <b>Merge</b> — <span class="name">/celebrant</span> has
+            <span class="name">/mithrandir</span> review the branch, then
+            completes a <code>--no-ff</code> merge, pushes, and prunes it.
+            An open Blocker or a Refuse stops the merge; a Hold only warns.
+            <code>--fix</code> mends the Nits first, and
+            <code>--no-review</code> skips the review for a branch
+            already reviewed.
             <span class="name">/sirion</span> walks the whole road in one
             call; with <code>--auto</code> it merges without asking,
-            stopping where it would have warned.
+            stopping on an open Blocker, a Refuse, or an Argonath Hold.
           </li>
           <li>
             <b>Daily / upkeep</b> — <span class="name">/preflight</span>,
@@ -433,10 +438,12 @@ graph TD
           </li>
           <li>
             <b>合併</b> — <span class="name">/celebrant</span>
-            完成一次 <code>--no-ff</code> 合併、推送，並清掉分支。
+            先請 <span class="name">/mithrandir</span> 審查分支，再完成一次
+            <code>--no-ff</code> 合併、推送，並清掉分支。Blocker 未解或判
+            Refuse 就停下；Hold 只警示。<code>--fix</code> 會先修 Nit，已審查過的分支可用 <code>--no-review</code> 略過審查。
             <span class="name">/sirion</span>
             一次走完整條路；加上 <code>--auto</code>
-            則不再詢問，原本會警示之處便停下。
+            則不再詢問，遇 Blocker 未解、Refuse 或 Argonath Hold 便停下。
           </li>
           <li>
             <b>日常／維運</b> — <span class="name">/preflight</span>、
