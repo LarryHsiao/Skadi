@@ -27,8 +27,16 @@
         color: #6b5d44;
       }
       td:first-child {
-        white-space: nowrap;
+        width: 34%;
         vertical-align: top;
+      }
+      td:last-child {
+        overflow-wrap: anywhere;
+      }
+      @media (min-width: 640px) {
+        .name {
+          white-space: nowrap;
+        }
       }
     </style>
   </head>
