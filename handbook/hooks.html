@@ -27,8 +27,16 @@
         color: #6b5d44;
       }
       td:first-child {
-        white-space: nowrap;
+        width: 34%;
         vertical-align: top;
+      }
+      td:last-child {
+        overflow-wrap: anywhere;
+      }
+      @media (min-width: 640px) {
+        .name {
+          white-space: nowrap;
+        }
       }
     </style>
   </head>
@@ -110,6 +118,10 @@
             <td>Re-inject the Copyable Blocks trigger with every prompt: when a reply hands over a block to paste elsewhere (a command, release note, PR or ticket body, message draft), save it with <code>orthanc-copy.py</code> and mark it <code>⧉ copy:&lt;name&gt;</code></td>
           </tr>
           <tr>
+            <td><span class="name">orthanc-copy</span></td>
+            <td>Save a block meant for hand-copying to a file and print the <code>⧉ copy:&lt;name&gt;</code> marker an Orthanc pane turns into a click-to-copy link</td>
+          </tr>
+          <tr>
             <td><span class="name">ticket-link-reminder</span></td>
             <td>Re-inject the ticket-key link rule with every prompt: a key like <code>PSG-4000</code> in chat is written <code>[PSG-4000](url)</code>, resolved through <code>tracker_routing</code>, with the plain-text exceptions named</td>
           </tr>
@@ -126,7 +138,7 @@
             <td>Count grammar corrections at session stop</td>
           </tr>
           <tr>
-            <td><span class="name">register-scan</span></td>
+            <td><span class="name">register-scan</span>, <span class="name">register-check</span></td>
             <td>At session stop, log each conduct-grading word in the reply's own prose (<code>forgot</code>, <code>should have</code>, <code>忘了</code>, <code>早該</code> and the rest of the Register list) to <code>~/.skadi/register_log</code>; it only counts, never blocks or prints. Separately, the posting hooks apply the same reading through <code>register-check.py</code>, which refuses a comment, PR or reply body holding one of those words before it is sent</td>
           </tr>
           <tr>
@@ -188,12 +200,24 @@
             <td>Install Skadi-owned Codex artifacts without replacing user-owned config, render each source skill into a Codex-compatible copy, and translate Codex hook payloads into the Claude-shaped ones the rest of these hooks consume</td>
           </tr>
           <tr>
+            <td><span class="name">settings-overlay</span></td>
+            <td>Merge a profile's <code>settings.overlay.json</code> over the settings <code>install.sh</code> writes, so a setting that belongs to one profile on one machine survives every install without living in the repo</td>
+          </tr>
+          <tr>
+            <td><span class="name">claude-md-excludes</span></td>
+            <td>Name each installed <code>CLAUDE.md</code> in this clone's own <code>claudeMdExcludes</code> at install, so a session here does not load the same rules twice</td>
+          </tr>
+          <tr>
             <td><span class="name">skadi-state</span></td>
             <td>Resolve and migrate Skadi-owned workflow state (routing, preferences) shared by paired profiles; chat history and agent memory stay product-owned</td>
           </tr>
           <tr>
-            <td><span class="name">subagent-runner</span></td>
-            <td>Show, seed, or choose from the profile's outside AI tools (<code>~/.skadi/profiles/&lt;profile&gt;/subagent-runner.md</code>), which <i>Delegation Discipline</i> puts before an Agent-tool spawn</td>
+            <td><span class="name">pengolodh</span>, <span class="name">pengolodh-inject</span></td>
+            <td>The per-repo mechanism cache for <code>/pengolodh</code> — <code>file:line</code> facts grep cannot answer, kept under <code>~/.skadi/mechanisms/</code> and checked against the tree by a literal anchor — and the <code>SessionStart</code> hook that injects this repo's cache</td>
+          </tr>
+          <tr>
+            <td><span class="name">subagent-runner</span>, <span class="name">subagent_runner</span></td>
+            <td>Show, seed, or choose from the profile's outside AI tools (<code>~/.skadi/profiles/&lt;profile&gt;/subagent-runner.md</code>), which <i>Delegation Discipline</i> puts before an Agent-tool spawn; <code>runner-first-guard</code> and <code>company-account-guard</code> import the second, so the rule and its guards read one answer</td>
           </tr>
           <tr>
             <td><span class="name">work-root</span></td>
@@ -240,7 +264,11 @@
           </tr>
           <tr>
             <td><span class="name">jira-comment-edit</span>, <span class="name">jira-attach</span></td>
-            <td>Edit a Jira comment in place and attach/replace a PNG — the Jira twins of the YouTrack pair above (ADF conversion shared in <code>jira_adf.py</code>), for <code>/council</code>'s skeleton-stage path</td>
+            <td>Edit a Jira comment in place and attach/replace a PNG — the Jira twins of the YouTrack pair above, for <code>/council</code>'s skeleton-stage path</td>
+          </tr>
+          <tr>
+            <td><span class="name">jira_adf</span></td>
+            <td>Convert between ADF, the format Jira stores text in, and markdown, for the hooks that import it: <code>council-jira-fetch</code>, <code>working-jira-ticket</code>, <code>legolas_fetch</code>, and <code>scribe</code></td>
           </tr>
           <tr>
             <td><span class="name">rhovanion-jira-probe</span>, <span class="name">rhovanion-youtrack-probe</span></td>
@@ -249,6 +277,18 @@
           <tr>
             <td><span class="name">working-jira-ticket</span>, <span class="name">working-jira-open</span>, <span class="name">working-jira-transitions</span></td>
             <td>Resolve a ticket, list the open ones, and drive its state transitions for <code>/working</code></td>
+          </tr>
+          <tr>
+            <td><span class="name">working-youtrack-ticket</span>, <span class="name">working-youtrack-open</span></td>
+            <td>The YouTrack twins of the ticket and open-list hooks above, with the same output, for <code>/working</code>; state moves go through <code>youtrack-state</code></td>
+          </tr>
+          <tr>
+            <td><span class="name">legolas-fetch</span>, <span class="name">legolas_fetch</span>, <span class="name">legolas_classify</span>, <span class="name">legolas_snapshot</span>, <span class="name">legolas-nudge</span></td>
+            <td>Gather one Jira ticket's whole neighbourhood for <code>/legolas</code> (parent, children, siblings, links, comments), sort it into ready, blocked, and done, and remember the states so the next run names what came free; the last is the <code>SessionStart</code> nudge on a ticket branch <code>/legolas</code> has not looked at for a day</td>
+          </tr>
+          <tr>
+            <td><span class="name">halbarad-jira</span>, <span class="name">halbarad_jira</span></td>
+            <td>Report what others did on the Jira tickets assigned to you, opened by you, or naming you since the last <code>/halbarad</code> run, read-only; the pair also keeps every source's cursor and last list</td>
           </tr>
           <tr>
             <td><span class="name">jira-daily</span>, <span class="name">prs-check</span>, <span class="name">mrs-check</span>, <span class="name">eod-git-check</span></td>
@@ -266,6 +306,10 @@
             <td>Push a branch and open a PR/MR on GitHub or GitLab via <code>gh</code>/<code>glab</code>; body taken from stdin, optional <code>--assignee</code> (used by <code>/celebrimbor</code> and <code>/working</code>). Safe to re-run: a branch with no commits past the base prints <code>skipped</code> and pushes nothing, and a branch whose PR/MR is already open prints <code>exists</code> with its URL</td>
           </tr>
           <tr>
+            <td><span class="name">body-to-utf8</span></td>
+            <td>Re-encode a comment or description body as UTF-8 in place before a forge or tracker hook posts it; a body that is neither UTF-8 nor CP1252 is refused</td>
+          </tr>
+          <tr>
             <td><span class="name">aule-github-merged</span>, <span class="name">aule-gitlab-merged</span></td>
             <td>Report whether a forged ticket's PR/MR has since merged, for <code>/aule</code>'s close pass</td>
           </tr>
@@ -280,6 +324,10 @@
           <tr>
             <td><span class="name">mithrandir-github-comment</span>, <span class="name">mithrandir-gitlab-comment</span></td>
             <td>Post a comment on a PR/MR via <code>gh</code>/<code>glab</code> for <code>/mithrandir comment</code>; body taken from stdin</td>
+          </tr>
+          <tr>
+            <td><span class="name">mithrandir-secret-scan</span></td>
+            <td>Refuse a <code>/mithrandir</code> comment or reply whose body holds a secret value (a private key, an AWS access key, a GitHub or GitLab token, a literal <code>password=</code> value), naming the type and never the matched text</td>
           </tr>
           <tr>
             <td><span class="name">mithrandir-github-prior</span>, <span class="name">mithrandir-gitlab-prior</span></td>
@@ -302,12 +350,20 @@
             <td>Post a one-line ack on a review thread after Narvi's smith lands an amendment. GitHub inline: GraphQL <code>addPullRequestReviewThreadReply</code> so the note threads under the original. GitHub overview: a fresh issue-comment with a <code>(Reply to &lt;url&gt;)</code> footer (no thread-reply primitive on issue-comments). GitLab (both kinds): a child note via the discussions endpoint, uniformly threaded</td>
           </tr>
           <tr>
+            <td><span class="name">narvi-ledger</span></td>
+            <td>Keep what <code>/narvi</code> left behind — a workspace it held, a comment thread its smith aborted — so a later <code>/durin</code> sweep does not re-run it on its own</td>
+          </tr>
+          <tr>
             <td><span class="name">durin-github-list</span>, <span class="name">durin-gitlab-list</span></td>
             <td>List open PRs/MRs bearing unaddressed comments for <code>/durin</code></td>
           </tr>
           <tr>
             <td><span class="name">prs-activity</span>, <span class="name">mrs-activity</span></td>
             <td>Surface PRs/MRs with new comments via GitHub notifications and GitLab todos for <code>/palantir</code></td>
+          </tr>
+          <tr>
+            <td><span class="name">halbarad-forge</span>, <span class="name">halbarad_forge</span></td>
+            <td>Report what others did on the PRs and MRs you wrote, review, or are mentioned on since the last <code>/halbarad</code> run, via read-only <code>gh</code>/<code>glab</code> calls</td>
           </tr>
         </tbody>
       </table>
@@ -317,8 +373,8 @@
         <thead><tr><th>Hook</th><th>Purpose</th></tr></thead>
         <tbody>
           <tr>
-            <td><span class="name">amon-din-gitlab</span>, <span class="name">amon-din-teamcity</span></td>
-            <td>Fetch the most recent CI runs via <code>glab</code> (GitLab pipelines) or REST (TeamCity builds) for <code>/amon-din</code></td>
+            <td><span class="name">amon-din-github</span>, <span class="name">amon-din-gitlab</span>, <span class="name">amon-din-teamcity</span></td>
+            <td>Fetch the most recent CI runs via <code>gh</code> (GitHub Actions), <code>glab</code> (GitLab pipelines), or REST (TeamCity builds) for <code>/amon-din</code></td>
           </tr>
           <tr>
             <td><span class="name">argonath-detect</span>, <span class="name">argonath-run</span>, <span class="name">argonath-secrets</span></td>
@@ -333,12 +389,28 @@
             <td>Escalation for <code>/argonath</code> when drift fires: materialise the merge in a throwaway <code>git worktree</code>, re-detect the toolchain there, install, and run the tests — the caller's working tree never touched</td>
           </tr>
           <tr>
+            <td><span class="name">lint</span></td>
+            <td>Run shellcheck over the shell scripts a branch changed, or over the paths given</td>
+          </tr>
+          <tr>
+            <td><span class="name">shadowfax-toolchain</span></td>
+            <td>Ready a fresh cloud container for <code>/shadowfax</code> on a Flutter project: clone the SDK version it pins, fetch its <code>git@github.com:</code> dependencies over HTTPS, then run <code>flutter pub get</code> and, where the project uses it, <code>build_runner</code></td>
+          </tr>
+          <tr>
+            <td><span class="name">earendil</span>, <span class="name">earendil_flutter</span>, <span class="name">earendil_android</span>, <span class="name">earendil_ios</span>, <span class="name">earendil_common</span></td>
+            <td>The read-only pre-flight check for <code>/earendil</code>: one report on a Flutter or native mobile project, ending in PASS or HOLD. The next three each hold one block of checks, and the last what they share</td>
+          </tr>
+          <tr>
             <td><span class="name">nazgul-checks-mark-reviewed</span></td>
             <td>Stamp the rubric-review state file consumed by <code>/preflight</code>; called by <code>/nazgul reviewed</code></td>
           </tr>
           <tr>
             <td><span class="name">publish-macos-target</span></td>
             <td>Remember whether a macOS project publishes to GitHub Releases or the Mac App Store</td>
+          </tr>
+          <tr>
+            <td><span class="name">publish-dsym</span></td>
+            <td>Tell whether an app uses Crashlytics and gather its iOS archive's dSYMs, with a zip beside them, into <code>build/publish/</code> for <code>/publish-flutter</code></td>
           </tr>
         </tbody>
       </table>
@@ -390,8 +462,16 @@
             <td>The standing <code>flutter run --machine</code> session behind a named pipe for <code>/narya</code>: <code>start</code> pays the build once, then <code>reload</code> / <code>restart</code> reach the running app in about a second. A persistent writer holds the pipe open, without which the daemon takes the stdin EOF that kills a backgrounded <code>flutter run</code></td>
           </tr>
           <tr>
-            <td><span class="name">feanor-shot</span>, <span class="name">feanor-flutter-shot</span></td>
-            <td>Shoot the target to a PNG — a served page via headless Chrome/Edge, or a booted Flutter app — for <code>/feanor</code></td>
+            <td><span class="name">feanor-shot</span>, <span class="name">feanor-flutter-shot</span>, <span class="name">feanor-vm-shot</span></td>
+            <td>Shoot the target to a PNG — a served page via headless Chrome/Edge, or a booted Flutter app — for <code>/feanor</code>; the last is the fallback through the app's VM service, for a device <code>flutter screenshot</code> cannot shoot</td>
+          </tr>
+          <tr>
+            <td><span class="name">feanor-crop</span>, <span class="name">feanor-measure</span>, <span class="name">feanor-sample-color</span>, <span class="name">feanor-ink-centre</span></td>
+            <td>Measure a shot for <code>/feanor</code> instead of judging it by eye: cut one region into its own PNG, list the colour runs along a row or column, sample a region's most saturated pixel, and find the vertical centre of the ink in a span (<code>/manwe</code> uses the last too). All four need ImageMagick</td>
+          </tr>
+          <tr>
+            <td><span class="name">manwe-compare</span></td>
+            <td>Render the side-by-side page <code>/manwe --human</code> puts before the eye in Henneth: spec left, shot right, at one width, each pair with an overlay slider</td>
           </tr>
           <tr>
             <td><span class="name">ithildin-report</span></td>
@@ -426,6 +506,14 @@
             <td>The situation board's channel writers: a tracker issue with its AC rate (Jira REST or YouTrack), the metis growth line, the standing Henneth and Galadriel links, and an <code>/amon-sul</code> sweep verdict</td>
           </tr>
           <tr>
+            <td><span class="name">board-ci</span>, <span class="name">board-cost</span>, <span class="name">board-narya</span>, <span class="name">board-vilya</span></td>
+            <td>More channel writers: the latest run of each GitHub Actions and TeamCity build, the spend Claude Code itself recorded, and the Flutter daemons and local servers <code>/narya</code> and <code>/vilya</code> keep standing</td>
+          </tr>
+          <tr>
+            <td><span class="name">board-attention</span>, <span class="name">board-jira-items</span></td>
+            <td>The Attention band's writer, one channel per surface: open GitLab MRs, open GitHub PRs, Jira tickets someone else touched in the last day (the second hook ranks the five shown), and unread mail the skill hands in. A failed fetch writes <code>unknown</code>, never an old count</td>
+          </tr>
+          <tr>
             <td><span class="name">sweep-watches</span></td>
             <td>Reads the pipeline and mend lists and names the <code>/amon-sul</code> watches they call for, with any routing each still lacks. <code>/nardol</code> renders it; it starts nothing</td>
           </tr>
@@ -434,8 +522,8 @@
             <td>One record per sweep run, which the board draws as a tile, and the lock that record holds so two sessions do not take the same project or repo at once. Every sweep skill calls it; a tool-call hook keeps it alive</td>
           </tr>
           <tr>
-            <td><span class="name">board-manifest</span>, <span class="name">board-active</span>, <span class="name">board-server</span>, <span class="name">board</span></td>
-            <td>The manifest the page polls, the single-homed flip that keeps exactly one hero ticket, the static server, and the one entry point <code>/board</code> routes every verb through</td>
+            <td><span class="name">board-manifest</span>, <span class="name">board-active</span>, <span class="name">board-server</span>, <span class="name">board_schedule</span>, <span class="name">board</span></td>
+            <td>The manifest the page polls, the single-homed flip that keeps exactly one hero ticket, the static server, the timer on which it re-runs channel writers, and the one entry point <code>/board</code> routes every verb through</td>
           </tr>
           <tr>
             <td><span class="name">appgrowth</span></td>
@@ -450,6 +538,10 @@
             <td>The adherence-pulse engine and its rubric: walks every config root's transcripts read-only, scores each item with a confidence tier and a plain-language criterion, and renders <code>/este</code>'s dashboard</td>
           </tr>
           <tr>
+            <td><span class="name">pr-review-collect</span></td>
+            <td>Collect review counts for the PRs Skadi opened — what people raised, what Mithrandir raised, and what both did — for <code>/este</code>'s review panel</td>
+          </tr>
+          <tr>
             <td><span class="name">mandos-record</span>, <span class="name">fidelity-scan</span></td>
             <td>Append a <code>/mandos</code> verdict to the plan-fidelity history, and read that history back into <code>/fidelity</code>'s rate and its Missing-versus-Scope-crept split</td>
           </tr>
@@ -458,8 +550,12 @@
             <td>Render a quick-browse HTML cheatsheet of every skadi skill's name and purpose, each card expanding on click to its full description, invocation grammar, and the skills it composes and is used by; refreshed on each <code>/board refresh</code></td>
           </tr>
           <tr>
-            <td><span class="name">skill-edges</span>, <span class="name">fellowship-graph</span></td>
+            <td><span class="name">skill_edges</span>, <span class="name">fellowship_graph</span></td>
             <td>Read the <code>stage</code> and <code>composes</code> keys each skill declares and lint them against the skill's own text; then write chapter VI's graph and its standalone-skill lists from them</td>
+          </tr>
+          <tr>
+            <td><span class="name">handbook_skills</span>, <span class="name">handbook_hooks</span></td>
+            <td>Lint this handbook against the tree. The first: every skill is named on some page, and every <code>/name</code> a page writes is a skill or a known exception. The second: every script under <code>hooks/</code> but the tests is listed in this chapter, and every name listed is a file there</td>
           </tr>
           <tr>
             <td><span class="name">scribe</span></td>
@@ -483,6 +579,10 @@
           <tr>
             <td><span class="name">tidy-ticket</span></td>
             <td>Print <code>done</code>, <code>open</code> or <code>unknown</code> for a Jira or YouTrack key, so <code>/tidy</code> keeps a merged branch whose ticket is still open</td>
+          </tr>
+          <tr>
+            <td><span class="name">imladris</span></td>
+            <td>Gather several repos into one empty folder for <code>/imladris</code>: clone each, bring them up to date, and at the end remove them only when no clone holds work its remote lacks</td>
           </tr>
           <tr>
             <td><span class="name">preflight-check</span></td>
