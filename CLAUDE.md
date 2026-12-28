@@ -184,6 +184,25 @@ n/a: <conditional rows that did not apply, each with a one-line reason>
 Good: `✅ Acceptance 2: a page past the last prints "no more results" — pytest test_paging.py::test_past_last: passed`
 Bad: `✅ Tests pass` — no command, no result, and possibly from an earlier turn.
 
+## Open Findings
+
+Applies when a turn fixes or skips some of a list of review findings — from a review skill, `/code-review`, a Compliance Review, or pasted by the user. End that reply, unasked, with what is left:
+
+```
+Review findings: ✅ 1 fixed · 1 skipped · ⬜ 2 open (of 4)
+⬜ #2 [Blocker] login.dart:42 — null user throws
+⬜ #4 [Nit] cart.dart:7 — unused import
+Skipped #3 — <the user's reason, or "user's word">
+```
+
+- **Print every open and skipped finding**, one line each, never "and 4 more". The three counts sum to the total.
+- **Keep the original review's numbers**, so "fix 2 and 4" keeps its meaning. Number an unnumbered list once, in its own order. When two lists stand open, name each one's source.
+- **Fixed means its check ran and passed after the edit.** Unchecked or failed stays ⬜ with the reason; reopen a finding when a later edit breaks its fix.
+- **Skipped only on the user's word.** A finding the session judges not worth fixing — a Compliance Review's knowing exception included — stays ⬜ here with that reason beside it until the user decides; it may still close the review's own row in the `Done` block.
+- **At zero open, print the block once more**, then stop carrying it.
+- **Re-read the source when the list has left the context** (the PR comments, the report file). If it cannot be found, say so; never rebuild it from memory.
+- **Placement:** beneath the `Done` block when there is one, above the `Compliance Review:` line, which stays last.
+
 ## Context Cleanup
 
 Applies when a new user message opens a topic unrelated to the work the session has been doing, and that prior work reads as concluded — no open step, no pending verification, no decision still awaiting the user's word. Before addressing the new topic, ask plainly whether to `/clear` first: a long, unrelated-topic-laden context costs cache and attention with no offsetting benefit once the prior thread is closed. Never run `/clear` unprompted — it discards conversational state that cannot be recovered mid-session. The same session-level opt-out named in the Free-Form Gate silences this ask too.
