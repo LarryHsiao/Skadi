@@ -49,6 +49,9 @@ git status --porcelain
 
 `<target>` is `--target` when given. Otherwise resolve it by `/celebrant`'s *Target resolution* order — `base_branch.md` entry, then `origin/HEAD`, then `master`, then `main`. Check a given `--target` before any change — `git rev-parse --verify --quiet <target>` or `git ls-remote --exit-code --heads origin <target>`; if neither finds it, stop and name it.
 
+If the current branch is not `<target>` but is **protected**, stop before any change — reusing it would commit to it and push it. Protected means the same as in `/celebrant` step 2, any of: `master`; `main`; the remote's default branch (`git symbolic-ref refs/remotes/origin/HEAD`, prefix stripped; when that is unset, the branch named by `git ls-remote --symref origin HEAD`); this repo's `base_branch.md` entry.
+> `<branch>` is a long-lived branch — Sirion would carry it as a feature branch. Cut a feature branch first, or name it as the target.
+
 Unless `<target>` is the current branch, bring it up to date, so step 4 weighs what the merge will meet. This fast-forwards `<target>` without checking it out, and creates it when only the remote has it:
 
 ```bash
@@ -61,7 +64,7 @@ If it fails and `<target>` resolves locally, say so in one line and carry on. If
 |---|---|---|
 | `<target>` | dirty | Cut a branch — step 2. |
 | `<target>` | clean | Stop: *Nothing to carry — the tree is clean on `<target>`.* |
-| any other | either | Reuse it; skip step 2. Any `fix\|feat` or `<slug>` argument is ignored — say so in one line. |
+| any other, not protected | either | Reuse it; skip step 2. Any `fix\|feat` or `<slug>` argument is ignored — say so in one line. |
 
 On a reused branch, after step 3 count `git rev-list --count <target>..HEAD`; at `0` stop: *Nothing to carry — no commits ahead of `<target>`.*
 

@@ -1,6 +1,6 @@
 ---
 name: celebrant
-description: Use when the user runs /celebrant [target] [--fix] [--no-review] [--full] [--auto]. Reviews the current feature branch with /mithrandir branch, then merges it into the repo's default branch with a --no-ff merge commit, pushes, and deletes the now-merged branch local and remote. An open Blocker or a Refuse stops the merge; a Hold only warns. --fix mends and commits the Nit rows first; --no-review skips the review for a branch already reviewed. Also runs a pre-merge /argonath gate (--quick by default, full under --full), whose Hold warns but does not hard-stop. Refuses a dirty tree or being already on the target. One confirm before anything destructive — --auto skips it for unattended callers, and then an Argonath Hold stops the merge instead.
+description: Use when the user runs /celebrant [target] [--fix] [--no-review] [--full] [--auto]. Reviews the current feature branch with /mithrandir branch, then merges it into the repo's default branch with a --no-ff merge commit, pushes, and deletes the now-merged branch local and remote. An open Blocker or a Refuse stops the merge; a Hold only warns. --fix mends and commits the Nit rows first; --no-review skips the review for a branch already reviewed. Also runs a pre-merge /argonath gate (--quick by default, full under --full), whose Hold warns but does not hard-stop. Refuses a dirty tree, being already on the target, or standing on a long-lived branch (master, main, the default or base branch). One confirm before anything destructive — --auto skips it for unattended callers, and then an Argonath Hold stops the merge instead.
 purpose: Reviews, then merges the current feature branch into the default branch and deletes it, local and remote.
 user_invocable: true
 stage: merge
@@ -62,6 +62,10 @@ Hold the repo root and the current (feature) branch. Resolve `target` per the or
 
 - If the current branch **is** the target, stop:
   > Already on `<target>` — there is no feature branch to merge up.
+- If the current branch is **protected**, stop:
+  > `<branch>` is a long-lived branch — Celebrant would delete it after the merge. Merge it by hand, or cut a feature branch first.
+
+  Protected means any of: `master`; `main`; the remote's default branch (`git symbolic-ref refs/remotes/origin/HEAD`, prefix stripped; when that is unset, the branch named by `git ls-remote --symref origin HEAD`); this repo's `base_branch.md` entry. A source that does not resolve protects nothing. No flag passes this stop.
 - Check the working tree:
   ```bash
   git status --porcelain
@@ -177,8 +181,8 @@ A run stopped by the review, or under `--auto` by an Argonath Hold, renders no r
 ## Rules
 
 - Never `git branch -D` (force) — only `-d`. If `-d` refuses, surface why and stop; do not escalate to force.
-- Never merge a dirty tree, and never merge while standing on the target.
-- One confirm gate covers the whole destructive sequence; do not prompt per git command. `--auto` removes that gate and nothing else — the review gate and the dirty-tree, on-target, conflict, and `-d` rules all still stop the run, and an Argonath Hold stops it too.
+- Never merge a dirty tree, and never merge while standing on the target or on a protected branch (step 2).
+- One confirm gate covers the whole destructive sequence; do not prompt per git command. `--auto` removes that gate and nothing else — the review gate and the dirty-tree, on-target, protected-branch, conflict, and `-d` rules all still stop the run, and an Argonath Hold stops it too.
 - A review **Hold** and an Argonath **Hold** are different things: the first only warns, even under `--auto`, and its open rows are listed in the report; the second stops an `--auto` run.
 - On any conflict, stop with the tree as git left it — no push, no delete.
 - This skill operates on local + remote branches, not on the forge — it opens and closes no PR/MR.
