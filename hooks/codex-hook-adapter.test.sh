@@ -36,6 +36,15 @@ patch_payload="$(jq -n --arg cwd "$TMP/repo" '{cwd:$cwd,tool_name:"apply_patch",
 patch_output="$(printf '%s' "$patch_payload" | "$HERE/codex-hook-adapter.sh" "$TMP/context-hook.sh")"
 check "native patch field is adapted" patch-field.txt "$(printf '%s' "$patch_output" | jq -r '.hookSpecificOutput.additionalContext')"
 
+response_payload="$(printf '%s' "$patch_payload" | jq '.tool_response = "Success"')"
+for hook in henneth-group.py dart-format.sh; do
+  result="$(printf '%s' "$response_payload" | "$HERE/codex-hook-adapter.sh" "$HERE/$hook" 2>&1)"
+  check "$hook accepts a string response" "status=0 output=" "status=$? output=$result"
+done
+object_output="$(printf '%s' "$patch_payload" | jq '.tool_response = {info:"kept"}' |
+  "$HERE/codex-hook-adapter.sh" /bin/cat)"
+check "object response survives adaptation" kept "$(printf '%s' "$object_output" | jq -r '.tool_response.info')"
+
 inside="$(jq -n --arg cwd "$TMP/repo" '{cwd:$cwd,tool_name:"apply_patch",tool_input:{command:"*** Begin Patch\n*** Add File: inside.txt\n+x\n*** End Patch"}}')"
 inside_output="$(printf '%s' "$inside" | HOME=/private/tmp CODEX_HOME=/private/tmp/.codex "$HERE/codex-hook-adapter.sh" "$HERE/dir-guard.sh")"
 inside_status=$?
