@@ -27,6 +27,11 @@
 
 set -u
 
+# A delegated worker (SKADI_WORKER set by the dispatching command) is not a
+# peer on the channel: subscribing would let it consume messages meant for the
+# sessions that are.
+[ -z "${SKADI_WORKER:-}" ] || exit 0
+
 input="$(cat)"
 sid="$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null || true)"
 [ -n "$sid" ] || sid="${CLAUDE_CODE_SESSION_ID:-}"
