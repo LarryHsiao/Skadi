@@ -5,7 +5,7 @@ The order is written by hand in ~/.skadi/profiles/<profile>/subagent-runner.md
 (the profile from SKADI_PROFILE), one section per tool, first to last:
 
     [codex]
-    command  = codex exec --sandbox workspace-write -m {model} -
+    command  = SKADI_WORKER=1 codex exec --sandbox workspace-write -m {model} -
     use      = read, write
     folders  = ~/work
     quota    = codex

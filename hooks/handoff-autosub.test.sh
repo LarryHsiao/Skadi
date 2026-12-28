@@ -10,6 +10,7 @@ HOOK="$HERE/handoff-autosub.sh"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 export HANDOFF_ROOT="$TMP/handoff"
+unset SKADI_WORKER
 
 fail=0
 check() {
@@ -112,6 +113,23 @@ git -C "$REPO" worktree add -q -b feature_x "$tree" >/dev/null 2>&1
 printf '{"session_id":"%s"}' "$SID5" | CLAUDE_PROJECT_DIR="$tree" "$HOOK" >/dev/null 2>&1
 check "a worktree joins the origin repo's channel" "$expected_channel" \
   "$(grep '^channel:' "$HANDOFF_ROOT/.subs/$SID5" 2>/dev/null || true)"
+
+# 10. A delegated worker (SKADI_WORKER set) neither joins the channel nor
+#     consumes from it: the message is left for the session it was meant for.
+SID6="9999aaaabbbbcccc"
+out="$(printf '{"session_id":"%s"}' "$SID6" | SKADI_WORKER=1 CLAUDE_PROJECT_DIR="$REPO" "$HOOK" 2>/dev/null || true)"
+check "a worker's start emits nothing" "" "$out"
+check "a worker writes no profile" "$expected_absent" \
+  "$(if [ -f "$HANDOFF_ROOT/.subs/$SID6" ]; then echo present; else echo absent; fi)"
+
+# The poll is tried by a session that did subscribe, so only the guard can
+# keep it quiet.
+"$HERE/handoff.sh" send myrepo "for the real session" --from someone-else >/dev/null 2>&1
+out="$(printf '%s' "$payload" | SKADI_WORKER=1 "$HERE/handoff-poll.sh" 2>/dev/null || true)"
+check "a worker's poll emits nothing" "" "$out"
+expected_message="for the real session"
+check "the message is still there for a normal session" "$expected_message" \
+  "$(printf '%s' "$payload" | "$HERE/handoff-poll.sh" 2>/dev/null | grep -o "$expected_message" || true)"
 
 if [ "$fail" -eq 0 ]; then
   echo "--- all green ---"

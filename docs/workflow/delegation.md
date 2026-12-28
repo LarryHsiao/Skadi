@@ -62,7 +62,7 @@ From the folder the work will run in, before every dispatch:
 ```
 ~/.claude/hooks/subagent-runner.sh pick read default
 runner=codex
-command=codex exec --sandbox workspace-write -m gpt-5.6-terra -
+command=SKADI_WORKER=1 codex exec --sandbox workspace-write -m gpt-5.6-terra -
 because=5h 3% + 5%, week 1% + 5% within the 80% limit
 ```
 
@@ -98,7 +98,7 @@ estimate = mechanical 2, default 8, strong 16
 models   = mechanical:haiku, default:sonnet, strong:opus
 
 [codex]
-command  = codex exec --sandbox workspace-write -m {model} -
+command  = SKADI_WORKER=1 codex exec --sandbox workspace-write -m {model} -
 use      = read, write
 folders  = ~/work
 quota    = codex
@@ -117,6 +117,9 @@ models   = mechanical:gpt-5.6-luna, default:gpt-5.6-terra, strong:gpt-5.6-sol
 | `estimate` | What one job of a tier may burn of the 5-hour quota, in percent. The same figure is added to the weekly use, which overstates it. |
 | `models` | The model for each tier. A tier left out is never sent to this tool. |
 
+- Start a Codex command with `SKADI_WORKER=1`. Codex runs the installed hooks,
+  and without it a worker joins the repo's handoff channel and can consume its
+  messages; `handoff-autosub.sh` and `handoff-poll.sh` exit when it is set.
 - A tool whose quota cannot be read, or a tier with no `estimate`, takes one
   small read-only job at a time.
 - `company-account-guard.py` holds a tool to its `folders` by the first word of

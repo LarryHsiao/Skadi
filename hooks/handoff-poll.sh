@@ -13,6 +13,10 @@
 
 set -u
 
+# A delegated worker (SKADI_WORKER set by the dispatching command) must not
+# consume messages meant for the session that dispatched it.
+[ -z "${SKADI_WORKER:-}" ] || exit 0
+
 input="$(cat)"
 sid="$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null || true)"
 [ -n "$sid" ] || sid="${CLAUDE_CODE_SESSION_ID:-}"

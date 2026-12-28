@@ -27,7 +27,7 @@ write_runner() {
       cat > "$FILE" <<'RUNNER'
 # To keep this tool to some projects, add a line: folders = ~/work
 [codex]
-command  = codex exec --sandbox workspace-write -m {model} -
+command  = SKADI_WORKER=1 codex exec --sandbox workspace-write -m {model} -
 use      = read, write
 quota    = codex
 limit    = read 80, write 60

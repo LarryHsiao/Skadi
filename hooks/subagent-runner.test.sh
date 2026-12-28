@@ -35,7 +35,7 @@ check "init writes nothing with no runner on PATH" "$expected_none_found" "$(run
 check "file absent after empty init" "absent" "$([ -f "$FILE" ] && echo present || echo absent)"
 
 printf '#!/bin/sh\nexit 0\n' > "$BIN/codex"; chmod +x "$BIN/codex"
-expected_codex_line="codex exec --sandbox workspace-write -m {model} -"
+expected_codex_line="SKADI_WORKER=1 codex exec --sandbox workspace-write -m {model} -"
 run init >/dev/null
 check "init writes the codex command" "$expected_codex_line" "$(sed -n 's/^command *= //p' "$FILE")"
 check "show lists the seeded tool" "[codex] read, write: $expected_codex_line" "$(run show)"
