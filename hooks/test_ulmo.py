@@ -9,6 +9,9 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
+
+import ulmo
 
 SCRIPT = Path(__file__).resolve().parent / "ulmo.py"
 NEEDS_SETTING = 3
@@ -21,7 +24,7 @@ class UlmoCase(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name).resolve()
         self.skadi, self.board = self.home / ".skadi", self.home / ".skadi" / "board"
-        self.worklog = self.home / "log"
+        self.worklog, self.forge = self.home / "log", {}
         (self.worklog / "logs").mkdir(parents=True)
         at = datetime.now(timezone.utc) - timedelta(days=1)
         entries = [("work", "ledger", WORK_WORDS), ("personal", "boat", OWN_WORDS)]
@@ -32,11 +35,20 @@ class UlmoCase(unittest.TestCase):
 
     def ulmo(self, *args, profile=None, draft=None, roots=None):
         kept = {k: v for k, v in os.environ.items()
-                if k not in ("SKADI_PROFILE", "BOARD_DIR", "HANDOFF_ROOT", "WORKLOG_REPO_POINTER", "WORK_ROOT_POINTER")}
+                if k not in ("SKADI_PROFILE", "BOARD_DIR", "HANDOFF_ROOT", "WORKLOG_REPO_POINTER", "WORK_ROOT_POINTER", "HALBARAD_FORGE_FIXTURE_DIR")}
+        kept.update(HALBARAD_GH="no-gh-here", HALBARAD_GLAB="no-glab-here", **self.forge)
         env = {**kept, "HOME": str(self.home), "USERPROFILE": str(self.home), "ULMO_REPO_ROOTS": roots or str(self.home / "repos"),
                "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", **({"SKADI_PROFILE": profile} if profile else {})}
         return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8",
                               env=env, input=None if draft is None else json.dumps(draft))
+
+    def answers(self, **files):
+        """Recorded forge answers; with any set, neither gh nor glab is run."""
+        folder = self.home / "forge"
+        folder.mkdir(exist_ok=True)
+        self.forge = {"HALBARAD_FORGE_FIXTURE_DIR": str(folder), "GITLAB_HOST": "git.example.invalid"}
+        for name, held in files.items():
+            (folder / f"{name}.json").write_text(json.dumps(held), encoding="utf-8")
 
     def ready(self, scope="all"):
         self.ulmo("set-worklog", str(self.worklog))
@@ -125,12 +137,14 @@ class ScopeTest(UlmoCase):
         self.assertIn(WORK_WORDS, self.evidence("personal"))
 
 
-class WriteTest(UlmoCase):
+class DraftCase(UlmoCase):
     def draft(self, profile="default", **changes):
         item = {"title": "a", "why": "b", "next": "c", "group": "half", "size": "小", "ball": "你", "refs": ["w1"], **changes}
         found = next((self.skadi / "ulmo").glob(f"evidence-{profile}.json"))
         return {"gather": json.loads(found.read_text(encoding="utf-8"))["at"], "items": [item], "done": []}
 
+
+class WriteTest(DraftCase):
     def test_a_good_draft_reaches_the_board(self):
         self.ready()
         self.ulmo("gather")
@@ -195,6 +209,124 @@ class WriteTest(UlmoCase):
         self.assertEqual(0, self.ulmo("write", profile="work", draft=self.draft("work")).returncode)
         self.assertEqual(before, (self.board / "todo-personal.json").read_bytes())
         self.assertNotIn("boat", (self.board / "todo-work.json").read_text(encoding="utf-8"))
+
+
+class PullTest(DraftCase):
+    OWN, ASKED = "github.com/acme/ledger#1", "github.com/me/boat#2"
+
+    def setUp(self):
+        super().setUp()
+        self.at = f"{datetime.now(timezone.utc) - timedelta(days=2):%Y-%m-%dT%H:%M:%SZ}"
+        self.answers(**{"open-author": {"items": [self.found("Acme/ledger", 1)]}, "acme_ledger-1": self.single(),
+                        "open-review-requested": {"items": [self.found("me/boat", 2)]}, "gl-user": {"username": "me"},
+                        "gl-open-author": [], "gl-open-reviewer": []})
+
+    def found(self, repo, number, **changes):
+        return {"number": number, "title": f"title {number}", "updated_at": self.at, "user": {"login": "ann"},
+                "repository_url": f"https://api.github.com/repos/{repo}", **changes}
+
+    def single(self, **changes):
+        return {"title": "title 1", "updated_at": self.at, "draft": True, "user": {"login": "me"}, "merged": False,
+                "state": "open", "head": {"ref": "feat", "repo": {"full_name": "Acme/ledger"}}, **changes}
+
+    def listed(self, scope="all"):
+        """The list as filed, with the work pull request as item 1 and the other as item 2."""
+        self.ready(scope)
+        self.ulmo("gather")
+        draft = self.draft(refs=["p1"], group="wait")
+        draft["items"] += [{**draft["items"][0], "refs": ["p2"]}] if scope == "all" else []
+        return self.ulmo("write", draft=draft)
+
+    def filed(self, name):
+        return json.loads((self.board / f"todo-{name}.json").read_text(encoding="utf-8"))
+
+    def test_both_kinds_are_read_and_must_be_cited(self):
+        self.ready()
+        ran = self.ulmo("gather")
+        self.assertIn("pulls=2", ran.stdout)
+        self.assertIn(f"p1 [work] {self.OWN} yours, draft, last ", self.evidence())
+        self.assertIn(f"p2 [personal] {self.ASKED} review asked of you by ann, last ", self.evidence())
+        self.assertIn(f"p1 (pr:{self.OWN}) is in no item", self.ulmo("write", draft=self.draft()).stderr)
+
+    def test_a_profile_locked_to_work_never_sees_ones_own(self):
+        self.ready("work")
+        ran = self.ulmo("gather")
+        files = "".join(p.read_text(encoding="utf-8") for p in (self.skadi / "ulmo").iterdir())
+        self.assertEqual((True, False), (self.OWN in files, "boat" in files + ran.stdout))
+
+    def test_a_forge_that_fails_leaves_the_list_and_is_named_on_it(self):
+        self.answers(**{"open-author": {}})
+        self.ready()
+        self.assertIn("note: 讀不到 GitHub 的 PR", self.ulmo("gather").stdout)
+        self.assertEqual(0, self.ulmo("write", draft=self.draft()).returncode)
+        self.assertEqual({"at": "", "unread": ["GitHub"]}, self.filed("work")["pulls"])
+
+    def test_with_no_forge_set_up_only_the_chat_is_told(self):
+        self.forge = {}
+        self.ready()
+        self.assertIn("note: 這台沒設定 GitHub", self.ulmo("gather").stdout)
+        self.ulmo("write", draft=self.draft())
+        self.assertEqual({"at": "", "unread": []}, self.filed("work")["pulls"])
+
+    def test_one_idle_past_thirty_days_goes_to_the_foot(self):
+        old = f"{datetime.now(timezone.utc) - timedelta(days=31):%Y-%m-%dT%H:%M:%SZ}"
+        self.answers(**{"open-review-requested": {"items": [self.found("me/boat", 2, updated_at=old)]}})
+        self.ready()
+        self.ulmo("gather")
+        self.ulmo("write", draft=self.draft(refs=["p1"]))
+        self.assertEqual([f"{self.ASKED} · title 2"], self.filed("personal")["stale"])
+
+    def test_an_idle_branch_with_an_open_pull_request_is_told_once(self):
+        branches = [SimpleNamespace(state="stale", ref=f"git:h/r#{b}", category="work", repo="h/r", branch=b) for b in ("a", "b")]
+        pulls = [("work", SimpleNamespace(ref="pr:h/r#1", branch="git:h/r#a", title="t"))]
+        self.assertEqual(["h/r · b", "h/r#1 · t"], [row["title"] for row in ulmo.stale_rows(branches, pulls, pulls)])
+
+    def test_refresh_moves_a_merged_one_to_done_and_leaves_the_rest(self):
+        self.listed()
+        self.answers(**{"acme_ledger-1": self.single(merged=True, state="closed"), "me_boat-2": self.single()})
+        self.assertEqual("asked=2 unread=0\n", self.ulmo("refresh").stdout)
+        work, own = self.filed("work"), self.filed("personal")
+        self.assertEqual(([], ["PR 已合併"], [2]), (work["items"], [d["why"] for d in work["done"]], [i["number"] for i in own["items"]]))
+
+    def test_refresh_without_an_answer_keeps_the_item_and_names_the_pull_request(self):
+        self.listed()
+        self.ulmo("refresh")
+        own = self.filed("personal")
+        self.assertEqual(([2], [self.ASKED]), ([i["number"] for i in own["items"]], own["pulls"]["unread"]))
+        self.assertEqual([], self.filed("work")["pulls"]["unread"])
+
+    def test_refresh_under_a_work_lock_never_opens_the_other_list(self):
+        self.listed()
+        (self.board / "todo-personal.json").write_text("{", encoding="utf-8")
+        self.assertEqual("asked=1 unread=0\n", self.ulmo("refresh", profile="work").stdout)
+
+    def test_refresh_with_nothing_to_ask_writes_nothing(self):
+        ran = self.ulmo("refresh")
+        self.assertEqual((0, "", False), (ran.returncode, ran.stdout, self.board.exists()))
+
+    def test_the_next_gather_tells_how_a_listed_one_ended(self):
+        self.listed()
+        self.answers(**{"open-author": {"items": []}, "open-review-requested": {"items": []}, "me_boat-2": self.single()})
+        for ending, changes in (("MERGED", {"merged": True}), ("closed, not merged", {"state": "closed"})):
+            self.answers(**{"acme_ledger-1": self.single(**changes)})
+            self.ulmo("gather")
+            self.assertIn(f"pr:{self.OWN} {ending}", self.evidence())
+        self.assertIn(f"pr:{self.ASKED} open, your review no longer asked", self.evidence())
+
+    def test_a_failed_search_never_says_a_review_is_no_longer_asked(self):
+        self.listed()
+        self.answers(**{"open-author": {}, "me_boat-2": self.single()})
+        self.ulmo("gather")
+        page = self.evidence()
+        self.assertEqual((True, False), (f"pr:{self.ASKED} open\n" in page, "no longer asked" in page))
+
+    def test_refresh_reads_a_list_written_before_pull_requests_were(self):
+        self.listed()
+        held = self.filed("work")
+        del held["pulls"]
+        (self.board / "todo-work.json").write_text(json.dumps(held), encoding="utf-8")
+        self.assertEqual(0, self.ulmo("refresh").returncode)
+        self.assertEqual([], self.filed("work")["pulls"]["unread"])
 
 
 if __name__ == "__main__":

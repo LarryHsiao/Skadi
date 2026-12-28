@@ -11,8 +11,9 @@ import os
 from collections import Counter
 from datetime import timedelta, timezone
 
-from ulmo_git import STALE_AFTER
-from ulmo_worklog import PERSONAL, UNSORTED, WORK
+from ulmo_git import STALE_AFTER, first_of
+from ulmo_pulls import CLOSED, MERGED, OPEN, is_pull
+from ulmo_worklog import PERSONAL, WORK
 
 CHANNEL = "todo"
 DONE_KEPT = timedelta(days=7)
@@ -62,7 +63,8 @@ def load(board, categories):
     channels = {}
     for name in files_for(categories):
         path = board / f"todo-{name}.json"
-        channels[name] = read_json(path, ("items", "done")) if path.is_file() else {"items": [], "done": []}
+        held = read_json(path, ("items", "done")) if path.is_file() else {"items": [], "done": []}
+        channels[name] = {"pulls": {"at": "", "unread": []}, **held}
     return channels
 
 
@@ -75,17 +77,17 @@ def built(draft, gathered, channels, categories, first_number, now):
 
     `gathered` is what the draft was written from: `at`, its time; `evidence`, {short id: {"ref",
     "category", "at", "moving", "must"}}; `stale`, branches idle past 30 days; and
-    `merged`, {category: refs of landed branches still standing}. `draft` holds
+    `merged`, {category: refs of landed branches still standing}; `pulls`, {"at": when
+    every forge answered, "unread": the forges that did not}. `draft` holds
     `gather`, `items` and `done`. Short ids are dealt anew by every gather, so a
     draft that names another gather is refused.
     """
-    evidence = gathered["evidence"]
     before = {i["number"]: i for i in open_items(channels, categories)}
-    problems = _problems(draft, gathered, before)
-    if problems:
-        raise Refused(problems)
+    _refuse_if(_shape_problems(draft, gathered))
+    draft, evidence = _less_closed(draft, gathered, channels)
+    _refuse_if(_problems(draft, evidence, before))
     items, number = _numbered(draft, evidence, before, max(first_number, _highest(channels) + 1), now)
-    closed = [_closed(before[d["number"]], d["why"], now) for d in draft.get("done", [])]
+    closed = [_closed(before[d["number"]], d["why"], now) for d in draft["done"]]
     summary = {
         "added": [i["number"] for i in items if i["number"] not in before],
         "closed": [c["number"] for c in closed],
@@ -94,6 +96,11 @@ def built(draft, gathered, channels, categories, first_number, now):
     filed = _filed(items, closed, channels, categories, now)
     _add_foot(filed, items, gathered, categories)
     return filed, summary, number
+
+
+def _refuse_if(problems):
+    if problems:
+        raise Refused(problems)
 
 
 def _highest(channels):
@@ -109,8 +116,7 @@ def _numbered(draft, evidence, before, number, now):
     return items, number
 
 
-def _problems(draft, gathered, before):
-    evidence = gathered["evidence"]
+def _shape_problems(draft, gathered):
     if not isinstance(draft, dict) or not isinstance(draft.get("items"), list):
         return ["the draft must be an object holding an `items` list"]
     if draft.get("gather") != gathered["at"]:
@@ -118,6 +124,34 @@ def _problems(draft, gathered, before):
     done = draft.get("done", [])
     if not isinstance(done, list) or not all(isinstance(x, dict) for x in draft["items"] + done):
         return ["`items` and `done` must be lists of objects"]
+    return []
+
+
+def _less_closed(draft, gathered, channels):
+    """(draft, evidence) without what `settled` closed after the gather.
+
+    The draft still carries those items, and is right to: it was written from
+    the list as it stood. What they rested on is spoken for. Unlanded work the
+    draft adds to one stays, as an item of its own.
+    """
+    closed = {d["number"]: d.get("refs", []) for c in channels.values() for d in c["done"] if d["at"] >= gathered["at"]}
+    numbers = list(closed)  # a draft's number may be anything, even what a dict cannot look up
+    settled_refs = {r for refs in closed.values() for r in refs}
+    evidence = {short: {**e, "must": e["must"] and e["ref"] not in settled_refs} for short, e in gathered["evidence"].items()}
+    items = [i if i.get("number") not in numbers else _left_over(i, evidence) for i in draft["items"]]
+    done = [d for d in draft.get("done", []) if d.get("number") not in numbers]
+    return {**draft, "items": [i for i in items if i], "done": done}, evidence
+
+
+def _left_over(item, evidence):
+    """The item without its number, on the new work alone; None when it cites none."""
+    refs = item.get("refs")
+    new = [r for r in refs if isinstance(r, str) and evidence.get(r, {}).get("must")] if isinstance(refs, list) else []
+    return {**{k: v for k, v in item.items() if k != "number"}, "refs": new} if new else None
+
+
+def _problems(draft, evidence, before):
+    done = draft["done"]
     found = [p for n, item in enumerate(draft["items"], 1) for p in _item_problems(n, item, evidence, before)]
     for d in done:
         if not isinstance(d.get("number"), int) or d["number"] not in before:
@@ -175,7 +209,7 @@ def _unaccounted(draft, evidence, before):
 
 
 def _continued(draft, evidence, before):
-    """The open item each draft item carries on, or None. One with no number is known by a shared branch."""
+    """The open item each draft item carries on, or None. One with no number is known by a shared branch or pull request."""
     named = {x.get("number") for x in draft["items"] + draft.get("done", [])}
     free = {n: o for n, o in before.items() if n not in named}
     carried = []
@@ -183,7 +217,7 @@ def _continued(draft, evidence, before):
         if "number" in raw:
             carried.append(before[raw["number"]])
             continue
-        branches = {evidence[r]["ref"] for r in raw["refs"] if evidence[r]["ref"].startswith("git:")}
+        branches = {evidence[r]["ref"] for r in raw["refs"] if evidence[r]["ref"].startswith("git:") or is_pull(evidence[r]["ref"])}
         is_work = WORK in {evidence[r]["category"] for r in raw["refs"]}
         match = next((n for n, o in free.items() if branches & set(o["refs"]) and (o["category"] == WORK) == is_work), None)
         carried.append(free.pop(match, None))
@@ -195,7 +229,7 @@ def _item(raw, evidence, old, number, now):
     old_refs = old["refs"] if old else []
     fresh_refs = [e["ref"] for e in cited]
     categories = {e["category"] for e in cited} | ({old["category"]} if old else set())
-    category = next(c for c in (WORK, PERSONAL, UNSORTED) if c in categories)
+    category = first_of(categories)
     at = max([e["at"] for e in cited] + ([old["at"]] if old else []))
     group = NOW if any(e["moving"] for e in cited) else raw["group"]
     return {
@@ -211,7 +245,40 @@ def _item(raw, evidence, old, number, now):
 
 
 def _closed(item, why, now):
-    return {"number": item["number"], "category": item["category"], "title": item["title"], "why": why, "at": stamp(now)}
+    return {**{name: item[name] for name in ("number", "category", "title", "refs")}, "why": why, "at": stamp(now)}
+
+
+def settled(channel, standing, unread, now):
+    """The channel once the forges have been asked: a matter whose pull requests are all finished is done.
+
+    One that also rests on another branch is only marked as maybe done, since
+    that branch was not looked at. `standing` is {ref: Pull}; `unread` names what
+    did not answer, and leaves the time of the last full answer as it was.
+    `refreshed` tells the page to redraw; `updated` stays the time of the last sorting.
+    """
+    items, closed = [], []
+    for item in channel["items"]:
+        pulls = [standing.get(r) for r in item["refs"] if is_pull(r)]
+        if not pulls or any(p is None or p.state == OPEN for p in pulls):
+            items.append(item)
+        elif {r for r in item["refs"] if r.startswith("git:")} - {p.branch for p in pulls}:
+            items.append({**item, "maybe_done": True})
+        else:
+            closed.append(_closed(item, _ending(pulls), now))
+    pulls = {"at": channel["pulls"]["at"] if unread else stamp(now), "unread": unread}
+    return {**channel, "items": items, "done": closed + _recent(channel["done"], now),
+            "pulls": pulls, "refreshed": stamp(now)}
+
+
+def _ending(pulls):
+    endings = {p.state for p in pulls}
+    if endings == {MERGED}:
+        return "PR 已合併"
+    return "PR 已關閉，沒合併" if endings == {CLOSED} else "PR 已合併，部分直接關閉"
+
+
+def _recent(done, now):
+    return [d for d in done if d["at"] > stamp(now - DONE_KEPT)]
 
 
 def _rank(item):
@@ -225,20 +292,19 @@ def _rank(item):
 
 def _filed(items, closed, channels, categories, now):
     """Each file whole again. What this scope could not see in it is carried over untouched."""
-    oldest = stamp(now - DONE_KEPT)
     filed = {}
     for name, channel in channels.items():
         unseen = [i for i in channel["items"] if i["category"] not in categories]
         mine = [i for i in items if file_of(i["category"]) == name]
         done = [c for c in closed if file_of(c["category"]) == name]
-        kept = [d for d in channel["done"] if d["at"] > oldest]
         filed[name] = {
             "id": f"todo-{name}",
             "channel": CHANNEL,
             "category": name,
             "updated": stamp(now),
             "items": sorted(mine + unseen, key=_rank),
-            "done": done + kept,
+            "done": done + _recent(channel["done"], now),
+            "pulls": channel.get("pulls", {"at": "", "unread": []}),
         }
     return filed
 
@@ -254,6 +320,7 @@ def _add_foot(filed, items, gathered, categories):
         # Notes of a wider run may name one's own repos, so the work file takes only a work run's.
         channel["notes"] = gathered["notes"] if name != WORK or gathered["scope"] == WORK else []
         channel["scope"] = gathered["scope"]
+        channel["pulls"] = {**gathered["pulls"], "at": max(gathered["pulls"]["at"], channel["pulls"]["at"])}
 
 
 def _by_repo(refs):

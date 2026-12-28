@@ -330,6 +330,18 @@ class ScopeTest(RepoCase):
         self.assertEqual(cases, {(p, o): sorting.category(Path(p), o) for p, o in cases})
 
 
+class PullCategoryTest(RepoCase):
+    def test_a_pull_request_is_sorted_by_clone_then_owner_then_worklog(self):
+        sorting = ulmo_git.Sorting(Path("/w"), frozenset({"acme"}), {"site": "personal"})
+        cloned = {"h/me/tool": "work", "h/me/fork": "personal"}
+        expected = {("h/me/tool",): "work", ("h/acme/x",): "work", ("h/me/site",): "personal", ("h/me/x", ""): "unsorted",
+                    ("h/up/fork", "h/me/fork"): "personal"}
+        self.assertEqual(expected, {p: sorting.category_of(p, cloned) for p in expected})
+
+    def test_a_scan_tells_the_category_of_repos_out_of_scope_too(self):
+        self.assertEqual({self.name: "work"}, self.scan("work", {"personal"})[0].categories)
+
+
 class DepthTest(unittest.TestCase):
     def test_repos_are_found_three_folders_down_and_no_deeper(self):
         with tempfile.TemporaryDirectory() as tmp:

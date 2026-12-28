@@ -836,6 +836,10 @@
           (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
         );
 
+      // `refreshed` is the left list's: its timer moves items without a new `updated`,
+      // which tells when the list was last sorted.
+      const channelStamp = (c) => [c.id, c.updated, c.refreshed].join(":");
+
       async function poll() {
         try {
           const manifest = await (
@@ -847,8 +851,8 @@
             loaded.push(await (await fetch(name + "?_=" + Date.now())).json());
           }
           channels = loaded;
-          // Re-render only when a channel arrived, left, or changed its stamp.
-          const sig = loaded.map((c) => c.id + ":" + c.updated).join("|");
+          // Re-render only when a channel arrived, left, or changed a stamp.
+          const sig = loaded.map(channelStamp).join("|");
           if (sig !== lastSig) {
             lastSig = sig;
             render();
@@ -972,7 +976,7 @@
 
       function todoSource(ref) {
         const log = /^worklog:([^/]+)/.exec(ref);
-        return log ? "worklog " + todoClock(log[1]) : ref.replace(/^git:/, "git ");
+        return log ? "worklog " + todoClock(log[1]) : ref.replace(/^git:/, "git ").replace(/^[pm]r:/, "PR ");
       }
 
       function todoMeta(i, now) {
@@ -1033,11 +1037,16 @@
       function todoListHtml(lists, picked, opened, now) {
         const items = todoItems(lists);
         const stamps = lists.map((c) => `${TODO_CATEGORIES[c.category]} ${todoClock(c.updated)}`).join(" · ");
-        const notes = [...new Set(lists.flatMap((c) => c.notes))].map((n) => `<div class="tdnote">${esc(n)}</div>`).join("");
+        const asked = lists.some((c) => c.pulls?.at)
+          ? `<div class="tdnote">PR 更新：${lists.map((c) => `${TODO_CATEGORIES[c.category]} ${c.pulls?.at ? todoClock(c.pulls.at) : "—"}`).join(" · ")}</div>`
+          : "";
+        const unread = [...new Set(lists.flatMap((c) => c.pulls?.unread ?? []))];
+        const told = lists.flatMap((c) => c.notes).concat(unread.length ? `讀不到的 PR：${unread.join("、")}` : []);
+        const notes = [...new Set(told)].map((n) => `<div class="tdnote">${esc(n)}</div>`).join("");
         const body = items.some((i) => i.group !== "stale")
           ? TODO_GROUPS.map((g) => todoGroupHtml(g, items, picked, opened, now)).join("")
           : `<div class="empty">目前沒有在處理的事。</div>`;
-        return `<h2>手上的事</h2><div class="tdnote">整理時間：${stamps}</div>${notes}${body}${todoDoneHtml(lists)}${todoFootHtml(lists, opened)}`;
+        return `<h2>手上的事</h2><div class="tdnote">整理時間：${stamps}</div>${asked}${notes}${body}${todoDoneHtml(lists)}${todoFootHtml(lists, opened)}`;
       }
 
       // Where the keyboard stands in the list, as a selector that finds it again after a redraw.

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import ulmo_list
+from ulmo_pulls import Pull
 
 NOW = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
 DAY = timedelta(days=1)
@@ -25,7 +26,7 @@ def item(**changes):
 
 
 def gathered(evidence, **changes):
-    return {"scope": "all", "at": GATHER, "notes": [], "evidence": evidence, "stale": [], "merged": {}, **changes}
+    return {"scope": "all", "at": GATHER, "notes": [], "evidence": evidence, "stale": [], "merged": {}, "pulls": {"at": GATHER, "unread": []}, **changes}
 
 
 class ListCase(unittest.TestCase):
@@ -66,6 +67,74 @@ class NumberTest(ListCase):
         self.run_once([item(number=1, refs=["w1"])], {"w1": proof("worklog:new", age_days=1)})
         expected = (["worklog:new", "worklog:old"], ulmo_list.stamp(NOW - DAY))
         self.assertEqual(expected, (self.items()[0]["refs"], self.items()[0]["at"]))
+
+
+def pull(ref, state, branch=""):
+    return Pull(ref, state, NOW, "t", "ann", "h/r", branch)
+
+
+class SettledTest(ListCase):
+    def settled(self, refs, *pulls, unread=(), now=NOW):
+        self.run_once([item(refs=list(refs))], {short: proof(ref) for short, ref in refs.items()})
+        return ulmo_list.settled(self.channels["personal"], {p.ref: p for p in pulls}, list(unread), now)
+
+    def test_a_matter_whose_pull_request_ended_is_done_and_says_how(self):
+        for states, expected in ((("merged",), "PR 已合併"), (("closed",), "PR 已關閉，沒合併"),
+                                 (("merged", "closed"), "PR 已合併，部分直接關閉")):
+            self.setUp()
+            pulls = [pull(f"pr:h/r#{n}", state, "git:h/r#a") for n, state in enumerate(states)]
+            channel = self.settled({"g1": "git:h/r#a", **{f"p{n}": p.ref for n, p in enumerate(pulls)}}, *pulls)
+            self.assertEqual(([], [(1, expected)]), (channel["items"], [(d["number"], d["why"]) for d in channel["done"]]))
+
+    def test_one_open_or_unanswered_pull_request_keeps_the_item_as_it_was(self):
+        for second in ([pull("pr:h/r#2", "open")], []):
+            self.setUp()
+            channel = self.settled({"p1": "pr:h/r#1", "p2": "pr:h/r#2"}, pull("pr:h/r#1", "merged"), *second)
+            self.assertEqual(self.items(), channel["items"])
+
+    def test_a_branch_of_another_name_keeps_the_item_marked(self):
+        channel = self.settled({"g1": "git:h/r#other", "p1": "pr:h/r#1"}, pull("pr:h/r#1", "merged", "git:h/r#a"))
+        self.assertEqual(([True], []), ([i["maybe_done"] for i in channel["items"]], channel["done"]))
+
+    def test_an_item_with_no_pull_request_is_left_alone(self):
+        self.assertEqual(1, len(self.settled({"g1": "git:h/r#a"})["items"]))
+
+    def test_the_time_moves_only_when_all_answered(self):
+        later = NOW + DAY
+        self.assertEqual({"at": ulmo_list.stamp(later), "unread": []}, self.settled({"p1": "pr:h/r#1"}, now=later)["pulls"])
+        self.assertEqual({"at": GATHER, "unread": ["h/r#1"]}, self.settled({"p1": "pr:h/r#1"}, unread=["h/r#1"], now=later)["pulls"])
+
+    def test_a_draft_written_before_the_close_still_stands(self):
+        """The timer may close an item while the model is writing: its number and branch are spoken for."""
+        self.channels["personal"] = self.settled({"g1": "git:h/r#a", "p1": "pr:h/r#1"}, pull("pr:h/r#1", "merged", "git:h/r#a"))
+        evidence = {"g1": proof("git:h/r#a", must=True), "p1": proof("pr:h/r#1", must=True), "w1": proof("worklog:b")}
+        self.run_once([item(number=1, refs=["g1", "p1"]), item(title="new", refs=["w1"])], evidence)
+        self.assertEqual(([2], [1]), ([i["number"] for i in self.items()], [d["number"] for d in self.channels["personal"]["done"]]))
+
+    def test_new_work_added_to_an_item_the_timer_closed_becomes_its_own_item(self):
+        self.channels["personal"] = self.settled({"p1": "pr:h/r#1"}, pull("pr:h/r#1", "merged"))
+        evidence = {"p1": proof("pr:h/r#1", must=True), "g2": proof("git:h/r#new", must=True)}
+        self.run_once([item(number=1, refs=["p1", "g2"])], evidence)
+        self.assertEqual([(2, ["git:h/r#new"])], [(i["number"], i["refs"]) for i in self.items()])
+
+    def test_the_page_is_told_to_redraw_and_the_time_of_sorting_stays(self):
+        later = NOW + DAY
+        channel = self.settled({"p1": "pr:h/r#1"}, pull("pr:h/r#1", "merged"), now=later)
+        self.assertEqual((ulmo_list.stamp(NOW), ulmo_list.stamp(later)), (channel["updated"], channel["refreshed"]))
+
+    def test_a_number_closed_before_the_gather_is_refused(self):
+        self.channels["personal"] = self.settled({"p1": "pr:h/r#1"}, pull("pr:h/r#1", "merged"), now=NOW - DAY)
+        self.assertIn("number 1 is not on the open list", self.refusal([item(number=1)], {})[0])
+
+    def test_an_item_without_its_number_is_known_by_its_pull_request(self):
+        self.settled({"p1": "pr:h/r#1"})
+        self.run_once([item(title="again", refs=["p1"])], {"p1": proof("pr:h/r#1")})
+        self.assertEqual([(1, "again")], [(i["number"], i["title"]) for i in self.items()])
+
+    def test_a_gather_that_went_unread_keeps_the_last_time(self):
+        self.run_once([], {})
+        self.run_once([], {}, pulls={"at": "", "unread": ["GitHub"]})
+        self.assertEqual({"at": GATHER, "unread": ["GitHub"]}, self.channels["personal"]["pulls"])
 
 
 class GroupTest(ListCase):

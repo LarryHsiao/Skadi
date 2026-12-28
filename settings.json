@@ -266,6 +266,15 @@
         ]
       },
       {
+        "matcher": "^mcp__.*__(teams_(send|reply|create_chat)|outlook_(send|forward|respond|set_vacation|(create|update|delete)_event))",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/send-guard.py"
+          }
+        ]
+      },
+      {
         "matcher": "Agent",
         "hooks": [
           {

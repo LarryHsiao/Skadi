@@ -34,7 +34,7 @@ const item = (number, changes) => ({
   maybe_done: false, blocks: false, at: "2026-12-25T12:00:00Z", refs: ["git:r#b"], ...changes });
 const list = (items, changes) => ({
   id: "todo-personal", channel: "todo", category: "personal", updated: "2026-12-28T11:00:00Z",
-  items, done: [], stale: [], merged: {}, notes: [], ...changes });
+  items, done: [], stale: [], merged: {}, notes: [], pulls: { at: "", unread: [] }, ...changes });
 const html = (lists, picked, open) => todoListHtml(lists, picked, new Set(open), NOW);
 const count = (text, part) => text.split(part).length - 1;
 
@@ -76,6 +76,20 @@ const done = html([list([], { done: [
   { number: 2, title: "newer", why: "PR 合併", at: "2026-12-27T00:00:00Z" }] })]);
 check("done runs newest first with its reason", [true, true],
   [done.indexOf("newer") < done.indexOf("older"), done.includes("PR 合併")]);
+
+const at = "2026-12-28T11:30:00Z";
+const asked = html([list([], { pulls: { at, unread: ["GitHub"] } }), list([], { category: "work" })]);
+check("when the pull requests were read, and which were not", [true, true],
+  [/PR 更新：自己的 12\/2\d \d\d:30 · 工作 —</.test(asked), asked.includes("讀不到的 PR：GitHub")]);
+check("a list no forge was read for says nothing of them", false, html([list([])]).includes("PR"));
+check("a pull request is named as a source", true,
+  todoDetailHtml(item(1, { refs: ["pr:h/r#1", "mr:h/r!2"] }), NOW).includes("PR h/r#1、PR h/r!2"));
+
+const { pulls, ...older } = list([item(1)]);
+check("a list written before pull requests were read still draws", true, html([older]).includes("t1"));
+const channelStamp = eval(page.match(/const channelStamp = ([^;]+);/)[1]);
+check("the page redraws when the timer has been, and not otherwise", [true, false],
+  [{ refreshed: "a" }, {}].map((c) => channelStamp(list([], c)) !== channelStamp(list([]))));
 
 const bad = "<img src=x onerror=alert(1)>";
 const hostile = item(1, { title: bad, why: bad, next: bad, refs: [`git:${bad}`] });

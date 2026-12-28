@@ -6,7 +6,7 @@ refs, and the trial merge leaves loose objects for git to collect. A branch coun
 when its tip is in a long-lived branch, when merging it there would change
 nothing, or when one commit there carries its whole patch: the last two are how
 a squash-merged branch looks. One only just cut is neither merged nor open.
-Pull requests are not read.
+Pull requests are read by ulmo_pulls.py.
 """
 
 import os
@@ -72,6 +72,7 @@ class Scan:
     unread: list = field(default_factory=list)
     unfetched: list = field(default_factory=list)
     shallow: list = field(default_factory=list)
+    categories: dict = field(default_factory=dict)  # {project: category}, of every repo met, in scope or not
 
 
 @dataclass(frozen=True)
@@ -98,6 +99,16 @@ class Sorting:
         if owner and owner.group(1).lower() in self.company_orgs:
             return WORK
         return self.by_project.get(repo.name.lower(), UNSORTED)
+
+    def category_of(self, projects, cloned):
+        """The category of a matter told by its projects' `host/path`; `cloned` is Scan.categories."""
+        met = {cloned.get(p) or self.category(Path(p), f"https://{p}") for p in projects if p}
+        return first_of(met)
+
+
+def first_of(categories):
+    """What a matter with several categories counts as: work, if any of them is."""
+    return next(c for c in (WORK, PERSONAL, UNSORTED) if c in categories)
 
 
 def git(repo, *args, stdin=None):
@@ -161,7 +172,7 @@ def scan(roots, sorting, categories, now, fetch=True):
     sorted_repos = [(r, sorting.category(r, origins[r])) for r in repos]
     unsorted = sum(1 for _, category in sorted_repos if category == UNSORTED)
     mine = {answer(r, "config", "user.email") for r in repos} - {""}
-    found, rows = Scan(), {}
+    found, rows = Scan(categories=_by_project(sorted_repos, origins)), {}
     with ThreadPoolExecutor(PARALLEL_REPOS) as pool:
         jobs = [(r, project_name(r, origins[r]), c) for r, c in sorted_repos if c in categories]
         running = [(job, pool.submit(_scan_repo, *job, mine, now, fetch)) for job in jobs]
@@ -171,6 +182,13 @@ def scan(roots, sorting, categories, now, fetch=True):
     found.rows = _once_per_project(rows, first_clones)
     _settle(found, {row.ref for own in rows.values() for row in own})
     return found, unsorted
+
+
+def _by_project(sorted_repos, origins):
+    met = defaultdict(set)
+    for repo, category in sorted_repos:
+        met[project_name(repo, origins[repo])].add(category)
+    return {project: first_of(categories) for project, categories in met.items()}
 
 
 def _collect(found, name, future):
