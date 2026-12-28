@@ -41,7 +41,9 @@ while IFS= read -r path; do
   esac
   absolute="$(python3 -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "$absolute")"
   payload="$(printf '%s' "$input" | jq --arg path "$absolute" \
-    '.tool_name = "Write" | .tool_input = {file_path: $path}')" || exit 1
+    '.tool_name = "Write" | .tool_input = {file_path: $path}
+     | if has("tool_response") and (.tool_response | type != "object")
+       then .tool_response = {filePath: $path} else . end')" || exit 1
   output="$(printf '%s' "$payload" | (cd "$cwd" && "$target"))"
   status=$?
   if [ -n "$output" ]; then
