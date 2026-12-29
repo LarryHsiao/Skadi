@@ -92,7 +92,8 @@ def main():
         "write `⧉ copy:<name>` on its own line directly above the fence, and "
         "re-send the reply." % (len(missed), ", ".join(missed))
     )
-    print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
+    # ASCII-escaped: a Windows pipe is cp1252 and cannot carry the marker glyph.
+    print(json.dumps({"decision": "block", "reason": reason}))
 
 
 if __name__ == "__main__":

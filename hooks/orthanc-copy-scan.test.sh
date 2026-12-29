@@ -86,6 +86,10 @@ git status
 check "an unclosed unmarked bash fence is blocked" "0|block" "$(scan "${FENCE}bash
 git status")"
 
+# A Windows pipe is cp1252, which cannot carry the marker glyph in the reason.
+expected="0|block"
+check "a miss is still reported when stdout is cp1252" "$expected" "$(PYTHONIOENCODING=cp1252 scan "$unmarked")"
+
 raw() { printf '%s' "$1" | ORTHANC_COPY_DIR="$DIR" python3 "$HOOK" 2>&1; echo "$?"; }
 expected="0"
 check "a payload that is not JSON passes silently" "$expected" "$(raw 'nope')"
