@@ -100,7 +100,7 @@ def is_locked():
 
 def work_root():
     bash = shutil.which("bash") or "bash"
-    shown = subprocess.run([bash, str(HOOKS / "work-root.sh"), "show"], capture_output=True, text=True).stdout.strip()
+    shown = subprocess.run([bash, str(HOOKS / "work-root.sh"), "show"], capture_output=True, text=True, encoding="utf-8").stdout.strip()
     if os.name == "nt":  # Git Bash writes /c/Users where Python reads C:/Users
         shown = re.sub(r"^/([A-Za-z])/", r"\1:/", shown)
     return Path(shown) if shown and shown != "unset" else Path.home() / "work"
@@ -679,4 +679,8 @@ def dispatched(args):
 
 
 if __name__ == "__main__":
+    # A Windows pipe defaults to cp1252, which carries no Chinese in or out.
+    for stream in (sys.stdin, sys.stdout):
+        stream.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")  # a fault message must never raise
     sys.exit(main(sys.argv[1:]))

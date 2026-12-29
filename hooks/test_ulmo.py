@@ -40,13 +40,13 @@ class UlmoCase(unittest.TestCase):
         (self.skadi / "preflight").mkdir(parents=True, exist_ok=True)
         (self.skadi / "preflight" / name).write_text(f"{int(datetime.now().timestamp()) - days * 86400}\n", encoding="utf-8")
 
-    def ulmo(self, *args, profile=None, draft=None, roots=None):
+    def ulmo(self, *args, profile=None, draft=None, roots=None, stdio="utf-8"):
         kept = {k: v for k, v in os.environ.items()
                 if k not in ("SKADI_PROFILE", "BOARD_DIR", "HANDOFF_ROOT", "WORKLOG_REPO_POINTER", "WORK_ROOT_POINTER", "HALBARAD_FORGE_FIXTURE_DIR",
                              "HALBARAD_JIRA_FIXTURE_DIR", "JIRA_API_TOKEN")}
         kept.update(HALBARAD_GH="no-gh-here", HALBARAD_GLAB="no-glab-here", BW_SERVE_URL="http://localhost:1", **self.forge)
         env = {**kept, "HOME": str(self.home), "USERPROFILE": str(self.home), "ULMO_REPO_ROOTS": roots or str(self.home / "repos"),
-               "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8", **({"SKADI_PROFILE": profile} if profile else {})}
+               "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": stdio, **({"SKADI_PROFILE": profile} if profile else {})}
         return subprocess.run([sys.executable, str(SCRIPT), *args], capture_output=True, text=True, encoding="utf-8",
                               env=env, input=draft if draft is None or isinstance(draft, str) else json.dumps(draft))
 
@@ -234,6 +234,27 @@ class WriteTest(DraftCase):
         self.assertEqual(0, self.ulmo("write", profile="work", draft=self.draft("work")).returncode)
         self.assertEqual(before, (self.board / "todo-personal.json").read_bytes())
         self.assertNotIn("boat", (self.board / "todo-work.json").read_text(encoding="utf-8"))
+
+
+class WindowsConsoleTest(DraftCase):
+    """A Windows pipe defaults to cp1252, which carries no Chinese either way."""
+
+    def test_a_chinese_note_is_printed(self):
+        self.ulmo("set-scope", "all")
+        self.ulmo("set-worklog", "none")
+        ran = self.ulmo("gather", stdio="cp1252")
+        expected = (0, True)
+        self.assertEqual(expected, (ran.returncode, "note: 這台沒有 worklog" in ran.stdout), ran.stderr)
+
+    def test_a_chinese_title_is_stored_unchanged(self):
+        self.ready()
+        self.ulmo("gather")
+        expected = "修好中文標題"
+        draft = json.dumps(self.draft(title=expected), ensure_ascii=False)
+        ran = self.ulmo("write", draft=draft, stdio="cp1252")
+        self.assertEqual(0, ran.returncode, ran.stderr)
+        held = [json.loads(f.read_text(encoding="utf-8")) for f in self.board.glob("todo-*.json")]
+        self.assertIn(expected, json.dumps(held, ensure_ascii=False))
 
 
 class ChoreTest(DraftCase):
