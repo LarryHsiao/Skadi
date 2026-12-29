@@ -12,7 +12,6 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 STATUSLINE="$HERE/statusline.sh"
-WEATHER_CACHE="/tmp/.claude_weather_cache"
 pass=0
 fail=0
 
@@ -82,7 +81,8 @@ OSC_LINK_OPEN=$'\033]8;;'
 # link_of label — the URL of the hyperlink wearing that label, empty when the
 # label is not on the line at all.
 link_of() {
-  python3 -c '
+  # UTF-8 mode: a Windows pipe defaults to cp1252, which never equals the label.
+  PYTHONUTF8=1 python3 -c '
 import re, sys
 pairs = re.findall("\x1b\\]8;;([^\x1b]*)\x1b\\\\([^\x1b]*)\x1b\\]8;;\x1b\\\\", sys.stdin.read())
 wanted = [url for url, label in pairs if label == sys.argv[1]]
@@ -90,9 +90,6 @@ print(wanted[0] if wanted else "")
 ' "$1"
 }
 
-# The cache path is baked into statusline.sh, so the test must borrow the real
-# file. Set it aside and put it back, whatever the outcome.
-BACKUP="$(mktemp)"
 ACCOUNT_ROOT="$(mktemp -d)"
 WINDOW_DIR="$(mktemp -d)"   # stands in for ~/.skadi/henneth
 PLAN_DIR="$(mktemp -d)"     # stands in for ~/.skadi/galadriel
@@ -103,11 +100,10 @@ mkdir -p "$NO_CURL"; printf '#!/bin/sh\nexit 1\n' > "$NO_CURL/curl"; chmod +x "$
 unset ORTHANC_STATUS_DIR
 # Nor may a server registered on this machine right now draw a row of its own.
 export SKADI_WINDOWS_DIR="$BAR_ROOT/no-windows"
-had_cache=no
-if [ -f "$WEATHER_CACHE" ]; then cp "$WEATHER_CACHE" "$BACKUP"; had_cache=yes; fi
+# A private cache: live statuslines on this machine write the real one mid-run.
+WEATHER_CACHE="$BAR_ROOT/weather-cache"
+export SKADI_WEATHER_CACHE="$WEATHER_CACHE"
 restore() {
-  if [ "$had_cache" = yes ]; then cp "$BACKUP" "$WEATHER_CACHE"; else rm -f "$WEATHER_CACHE"; fi
-  rm -f "$BACKUP"
   rm -rf "$ACCOUNT_ROOT"
   rm -rf "$WINDOW_DIR"
   rm -rf "$PLAN_DIR"
@@ -145,7 +141,7 @@ badge_of() { # config_dir profile — prints the badge field of the model line.
     [ -n "$2" ] && export SKADI_PROFILE="$2"
     export CLAUDE_CONFIG_DIR="$1"
     echo "$PAYLOAD" | bash "$STATUSLINE" 2>/dev/null
-  ) | grep '📊' | awk -F'  ' '{print $2}'
+  ) | LC_ALL=C grep -F '📊' | awk -F'  ' '{print $2}'
 }
 
 printf '%s' '{"oauthAccount":{"organizationType":"claude_team","organizationName":"Jubo"}}' > "$ACCOUNT_ROOT/.claude.json"
@@ -346,12 +342,36 @@ bar_render "$FULL" "$BAR_ROOT/one" PATH="$NO_CURL:$PATH" >/dev/null
 check "a cache used after a failed fetch keeps its own date" "$CACHE_EPOCH" "$(field weather.json .updatedAt)"
 CACHE_EPOCH=""
 
+# ── quote · one plain line, replaced only once it is ten minutes old ──────────
+age_quote() { # seconds — marks the quote file and dates it that far back
+  printf '{"text":"old","updatedAt":1}\n' > "$STATUS_DIR/quote.json"
+  python3 -c 'import os, sys, time; os.utime(sys.argv[1], (time.time() - int(sys.argv[2]),) * 2)' "$STATUS_DIR/quote.json" "$1"
+}
+rm -f "$STATUS_DIR/quote.json"
+bar_render "$FULL" "$BAR_ROOT/one" >/dev/null
+expected="true"
+check "the quote is one plain line with its emoji" "$expected" \
+  "$(field quote.json '.text|test("^[^ \"]+ \".+\"$") and (contains("\u001b")|not) and (contains("\n")|not) and (explode[0] > 127)')"
+check "the quote is dated now, in whole seconds" "$expected" \
+  "$(field quote.json '(.updatedAt == (.updatedAt|floor)) and ((now - .updatedAt) < 60)')"
+age_quote 540
+bar_render "$FULL" "$BAR_ROOT/one" >/dev/null
+expected='"old"'
+check "a quote under ten minutes old is left alone" "$expected" "$(field quote.json .text)"
+age_quote 600
+bar_render "$FULL" "$BAR_ROOT/one" >/dev/null
+expected="true"
+check "a quote ten minutes old is replaced" "$expected" "$(field quote.json '.text != "old"')"
+
 # ── outside Orthanc's own pane · everything prints as before ─────────────────
 WEATHER_TEXT="$MARKER"
 rm -rf "$STATUS_DIR"
 nested_out="$(bar_render "$FULL" "$BAR_ROOT/one" TERM_PROGRAM=tmux)"
 check "a terminal nested in a pane prints every row" "1" "$(printf '%s\n' "$nested_out" | grep -c "$MARKER")"
 check "and writes nothing" "no" "$([ -e "$STATUS_DIR" ] && echo yes || echo no)"
+expected="true"
+check "and prints the quote" "$expected" \
+  "$([ "$(printf '%s\n' "$nested_out" | grep -c ' "')" -ge 1 ] && echo true || echo false)"
 : > "$BAR_ROOT/file"
 blocked_out="$(bar_render "$FULL" "$BAR_ROOT/one" ORTHANC_STATUS_DIR="$BAR_ROOT/file/x")"
 check "a directory that cannot be made prints every row" "1" "$(printf '%s\n' "$blocked_out" | grep -c "$MARKER")"

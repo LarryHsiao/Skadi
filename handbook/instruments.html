@@ -153,11 +153,11 @@
       <p>
         Inside an Orthanc window with a status bar
         (<code>ORTHANC_STATUS_DIR</code> set, <code>TERM_PROGRAM</code> empty),
-        the registered windows, the board, Henneth and skills links, quota, and
-        sky are written to JSON files in that directory for the bar to show once
-        per window. Those rows, the grammar count, the divider, and the quote
-        are then not printed; the plan link stays, since it belongs to the
-        session's repository.
+        the registered windows, the board, Henneth and skills links, quota,
+        sky, and quote are written to JSON files in that directory for the bar to
+        show once per window; the quote is replaced at most every ten minutes.
+        Those rows, the grammar count, and the divider are then not printed; the
+        plan link stays, since it belongs to the session's repository.
       </p>
       <p class="note">
         The script opens with <code>export GIT_OPTIONAL_LOCKS=0</code>. Its git

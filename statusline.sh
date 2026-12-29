@@ -37,8 +37,8 @@ unpushed_count=$(git -C "$cwd" rev-list --count '@{upstream}..HEAD' 2>/dev/null 
 # ── Orthanc's status bar ─────────────────────────────────────────────────────
 # An Orthanc with a status bar names a directory in ORTHANC_STATUS_DIR and shows
 # there, once per window, what every session would otherwise repeat: servers,
-# quota, weather. Inside it those facts go to JSON files (format: that repo's
-# docs/status-files.md) and their rows are not printed. An editor or tmux started
+# quota, weather, quote. Inside it those facts go to JSON files (format: that
+# repo's docs/status-files.md) and their rows are not printed. An editor or tmux started
 # from a pane inherits the variable but names itself in TERM_PROGRAM; there, and
 # when the directory cannot be made or written, status_dir stays empty and every row prints.
 status_dir=""
@@ -176,7 +176,7 @@ colorize_temp() {
 }
 
 # Weather with 30-minute cache
-WEATHER_CACHE="/tmp/.claude_weather_cache"
+WEATHER_CACHE="${SKADI_WEATHER_CACHE:-/tmp/.claude_weather_cache}"   # override: the test seam
 weather="Weather N/A"
 
 # mtime of a file, or 0 when it cannot be read. GNU (Linux, Git Bash) spells the
@@ -941,9 +941,21 @@ publish_weather() {
         publish weather.json
 }
 
-# The status bar takes the sky, and the quote below goes unprinted beside it.
+# publish_quote — writes the quote unfolded. Every pane renders its own pick, so
+# the file is replaced only once it has aged, or the bar's line would keep changing.
+QUOTE_PACE_SECONDS=600
+publish_quote() {
+    local file="$status_dir/quote.json" now
+    now=$(date +%s)
+    [ -f "$file" ] && [ $(( now - $(file_mtime "$file") )) -lt "$QUOTE_PACE_SECONDS" ] && return
+    jq -n --arg text "$display_quote" --argjson at "$now" '{text: $text, updatedAt: $at}' 2>/dev/null |
+        publish quote.json
+}
+
+# The status bar takes the sky and the quote.
 if [ -n "$status_dir" ]; then
     publish_weather
+    publish_quote
     exit 0
 fi
 
