@@ -241,6 +241,8 @@ ticket16() { # ticket16 <key> <status category> <assignee>
 echo "{\"issues\":[$(ticket16 PSG-1 new "$ME")]}" >"$FX16/search.json"
 ticket16 PSG-2 done "$VIV" >"$FX16/issue-PSG-2.json"
 read16() { HALBARAD_CURSOR_FILE="$FX16/none/cursor.md" HALBARAD_JIRA_FIXTURE_DIR="$FX16" bash "$TOOL" "$@" 2>/dev/null; }
+check "a ticket's due date is told, and none is empty" '["",true]' \
+  "$(read16 open | jq -c '[.tickets[0].due, (.tickets[0] | has("due"))]')"
 shape16='[[.tickets[] | [.key, .category, .assigned]], .unread]'
 expected_open='[[["PSG-1","new",true]],[]]'
 check "open lists the user's unfinished tickets" "$expected_open" "$(read16 open | jq -c "$shape16")"

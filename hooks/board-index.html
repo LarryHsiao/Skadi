@@ -731,7 +731,8 @@
         min-width: 0;
         overflow-wrap: anywhere;
       }
-      .tdmeta .maybe {
+      .tdmeta .maybe,
+      .tdmeta .due {
         color: var(--red);
       }
       .tdet {
@@ -952,18 +953,39 @@
       const TODO_CATEGORIES = { work: "工作", personal: "自己的", unsorted: "沒分類" };
       const TODO_REFS_SHOWN = 3;
 
-      // Same order as ulmo_list.py's _rank, since two sorted files are joined here.
-      function todoItems(lists) {
+      const TODO_DUE_SOON = 7; // days, as DUE_SOON in ulmo_list.py
+
+      // The earliest date a matter carries, "" for none, and the days left until it by this reader's clock.
+      const todoDue = (i) => Object.values(i.dues ?? {}).sort()[0] ?? "";
+      function todoDaysLeft(due, now) {
+        const [year, month, day] = due.split("-").map(Number);
+        const today = new Date(now);
+        return Math.round((Date.UTC(year, month - 1, day) - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
+      }
+
+      function todoDueHtml(i, now) {
+        const due = todoDue(i);
+        if (!due) return "";
+        const left = todoDaysLeft(due, now);
+        const [year, month, day] = due.split("-").map(Number);
+        const date = `${year === new Date(now).getFullYear() ? "" : `${year}/`}${month}/${day}`;
+        const told = left > 0 ? `${date} 到期` : left === 0 ? "今天到期" : `已過期 ${(-left).toLocaleString("en-US")} 天`;
+        return `<span${left <= TODO_DUE_SOON ? ' class="due"' : ""}>${told}</span>`;
+      }
+
+      // Same order as ulmo_list.py's _ranked, since two sorted files are joined here.
+      function todoItems(lists, now) {
         const size = (i) => TODO_SIZES.indexOf(i.size);
         const others = (i) => i.group === "wait" && i.ball !== "你"; // who waits on the reader comes first
+        const pressing = (i) => (todoDue(i) && todoDaysLeft(todoDue(i), now) <= TODO_DUE_SOON ? todoDue(i) : "9999");
         return lists
           .flatMap((c) => c.items)
-          .sort((a, b) => others(a) - others(b) || b.blocks - a.blocks || size(a) - size(b) || a.at.localeCompare(b.at));
+          .sort((a, b) => pressing(a).localeCompare(pressing(b)) || others(a) - others(b) || b.blocks - a.blocks || size(a) - size(b) || a.at.localeCompare(b.at));
       }
 
       // The items on show, in reading order; what a group folds is not among them.
-      function todoShown(lists) {
-        const items = todoItems(lists);
+      function todoShown(lists, now) {
+        const items = todoItems(lists, now);
         return TODO_GROUPS.flatMap((g) => items.filter((i) => i.group === g.key).slice(0, g.most));
       }
 
@@ -980,13 +1002,13 @@
 
       function todoSource(ref) {
         const log = /^worklog:([^/]+)/.exec(ref);
-        return log ? "worklog " + todoClock(log[1]) : ref.replace(/^git:/, "git ").replace(/^[pm]r:/, "PR ").replace(/^jira:/, "Jira ").replace(/^teams:.*/, "Teams");
+        return log ? "worklog " + todoClock(log[1]) : ref.replace(/^git:/, "git ").replace(/^[pm]r:/, "PR ").replace(/^jira:/, "Jira ").replace(/^teams:.*/, "Teams").replace(/^chore:/, "雜事 ");
       }
 
       function todoMeta(i, now) {
         const maybe = i.maybe_done ? `<span class="maybe">可能已收尾</span>` : "";
-        const told = Object.entries(i.statuses ?? {}).map(([ref, status]) => `<span>${esc(`${ref.replace(/^jira:/, "").replace(/^teams:.*/, "Teams")} ${status}`)}</span>`);
-        return `<span class="tdmeta">${[...new Set(told)].join("")}<span>${esc(i.size)}</span><span>${esc(TODO_CATEGORIES[i.category])}</span><span>放 ${todoIdle(i.at, now)}</span><span>球：${esc(i.ball)}</span>${maybe}</span>`;
+        const told = Object.entries(i.statuses ?? {}).map(([ref, status]) => `<span>${esc(`${ref.replace(/^jira:/, "").replace(/^teams:.*/, "Teams").replace(/^chore:.*/, "雜事")} ${status}`)}</span>`);
+        return `<span class="tdmeta">${todoDueHtml(i, now)}${[...new Set(told)].join("")}<span>${esc(i.size)}</span><span>${esc(TODO_CATEGORIES[i.category])}</span><span>放 ${todoIdle(i.at, now)}</span><span>球：${esc(i.ball)}</span>${maybe}</span>`;
       }
 
       function todoDetailHtml(i, now) {
@@ -1052,7 +1074,7 @@
       }
 
       function todoListHtml(lists, picked, opened, now) {
-        const items = todoItems(lists);
+        const items = todoItems(lists, now);
         const stamps = lists.map((c) => `${TODO_CATEGORIES[c.category]} ${todoClock(c.updated)}`).join(" · ");
         const work = lists.filter((c) => c.category === "work"); // every ticket and message is work
         const asked = todoAskedHtml("PR 更新", lists, "pulls") + todoAskedHtml("Jira 更新", work, "tickets") + todoAskedHtml("Teams 更新", work, "teams");
@@ -1078,9 +1100,9 @@
       const todoOpened = new Set();
 
       function renderTodo(lists) {
-        const shown = todoShown(lists);
-        const item = shown.find((i) => i.number === todoPicked) || shown[0];
         const now = Date.now();
+        const shown = todoShown(lists, now);
+        const item = shown.find((i) => i.number === todoPicked) || shown[0];
         const el = document.getElementById("todo");
         const below = document.querySelector(".header").offsetHeight + 10;
         document.getElementById("workspace").style.setProperty("--below-header", `${below}px`);

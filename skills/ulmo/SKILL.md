@@ -1,7 +1,7 @@
 ---
 name: ulmo
-description: Use when the user runs /ulmo [work|personal|all], or asks in plain words "what was I in the middle of", "what should I pick up next", "what is still open across my projects", "手上還有什麼事", "接下來可以做什麼". Reads the worklog, the git repos on this machine, the open pull requests that are the user's or await their review, the unfinished Jira tickets assigned to them, and the Teams messages that name them, sorts what is unfinished into one list (in hand, half done, waiting, could come next, done in the last 7 days), and writes it for the situation board's left column. It only shows; it starts nothing and changes no repo and no ticket, and sends no message.
-purpose: Gathers unfinished work from the worklog, git, pull requests, Jira and Teams into one list on the board.
+description: Use when the user runs /ulmo [work|personal|all], or asks in plain words "what was I in the middle of", "what should I pick up next", "what is still open across my projects", "手上還有什麼事", "接下來可以做什麼". Reads the worklog, the git repos on this machine, the open pull requests that are the user's or await their review, the unfinished Jira tickets assigned to them, and the Teams messages that name them, adds the recurring chores that have come due, sorts what is unfinished into one list (in hand, half done, waiting, could come next, done in the last 7 days), and writes it for the situation board's left column. It only shows; it starts nothing and changes no repo and no ticket, and sends no message.
+purpose: Gathers unfinished work from the worklog, git, pull requests, Jira and Teams, and chores that are due, into one list on the board.
 args: "[work|personal|all]"
 user_invocable: true
 stage: watch
@@ -73,9 +73,9 @@ The script moves an item to done when all it rests on is messages the user has a
 Exit 3 means a setting is missing. Each `needs …` line names one:
 
 - **`needs scope`** — ask the user which this profile looks at: `work` (and only ever work), `personal`, or `all`. Record it with `~/.claude/hooks/ulmo.py set-scope <answer>`.
-- **`needs worklog`** — the worklog repo is not set on this machine, or the folder recorded is not one. Ask for its path and record it with `~/.claude/hooks/ulmo.py set-worklog <path>`. Without a worklog there is no list: if the user has no path to give, say so and stop.
+- **`needs worklog`** — the worklog repo is not set on this machine, or the folder recorded is not one. Ask for its path and record it with `~/.claude/hooks/ulmo.py set-worklog <path>`. If the user says this machine has none, record that with `~/.claude/hooks/ulmo.py set-worklog none`: the list then rests on the other sources, and the board says so.
 
-Ask for both in one question, then gather again. Never guess a path.
+Ask for both in one question, then gather again. Never guess a path, and never record `none` unasked.
 
 ### 3. Read
 
@@ -84,7 +84,7 @@ Read the file named on the `read=` line, whole, in as many parts as it takes. It
 - **OPEN** — the list as it stands. After each item stand its branches with their state: `MERGED`, `deleted on origin, not merged`, `moving`, `half`, `stale`, or `not seen this run`, which says nothing about whether it landed. Its pull requests follow the same way: `open, yours`, `open, your review asked`, `open, your review no longer asked`, `MERGED`, or `closed, not merged`; a bare `open` says the searches did not answer in full, so nothing is known about the review. A ticket shows its status in Jira and `begun` or `not begun`, or else `FINISHED` or `no longer assigned to you`. A Teams message shows who wrote it and where, then `no answer yet`, `you wrote there later`, or `answered`.
 - **GIT** — branches with unlanded work, ids `g1`, `g2`, …
 - **PULLS** — open pull requests, ids `p1`, `p2`, …: the user's own, with the id of their branch when it stands in GIT, and those whose review is asked of them.
-- **JIRA** — unfinished tickets assigned to the user, ids `j1`, `j2`, …, each with its status, and `one matter with …` naming the branches and pull requests that carry its key.
+- **JIRA** — unfinished tickets assigned to the user, ids `j1`, `j2`, …, each with its status, its `due` date when it has one, and `one matter with …` naming the branches and pull requests that carry its key.
 - **TEAMS** — messages that name the user and have no answer, ids `t1`, `t2`, …, with `one matter with …` naming the ticket or pull request they speak of. `（可能是在叫你）` marks a guess by name.
 - **WORKLOG** — entries, oldest first, ids `w1`, `w2`, … A `~` marks one shortened by the script.
 
@@ -108,7 +108,7 @@ Write one JSON object:
 | `gather` | the time on the page's `# gather:` line. The ids are dealt anew by every gather, so a draft from an older one is refused. |
 | `number` | the item's number in OPEN. Leave it out for a new item; never make one up. |
 | `refs` | the ids it rests on. Required for a new item; for an old one, only what is new. |
-| `group` | `half` begun and not finished · `wait` someone or something else must move first, or someone waits on the user · `next` not begun, named in a source as wanted. The script itself moves an item to "in hand" when a branch or entry it cites is under an hour old, and to "long idle" past 30 days. |
+| `group` | `half` begun and not finished · `wait` someone or something else must move first, or someone waits on the user · `next` not begun, named in a source as wanted. The script itself moves an item to "in hand" when a branch or entry it cites is under an hour old, and to "long idle" past 30 days unless a date it carries is within 7 days or up to 30 days past. |
 | `title` | up to 40 characters, plain words, the matter and not the ticket key alone |
 | `why` | up to 60 characters: where it stands, or what it holds up |
 | `next` | up to 100 characters: the first move, with the repo or command to start from |
@@ -127,6 +127,8 @@ How to judge:
 - **A ticket goes by its status.** `not begun`: `next`, ball `還沒開始`. `begun`: `half`, ball `你`; a status that names a review, a test or a block: `wait`, ball `別人`. A branch, a pull request or a later entry that says more decides over the status.
 - **A message waits on the user:** `wait`, ball `你`; when it asks for work not begun, `next`, ball `還沒開始`. Several about one question are one item. `why` says what is asked. The script itself sets `maybe_done` where the user wrote there later. One not answered is never closed, whatever a later entry says, since it would come back: use `maybe_done`. It leaves once the user answers or reacts in Teams.
 - **Close an item** through `done` only when a source shows it finished: its branch or pull request reads `MERGED`, the pull request reads `closed, not merged`, an item that was the user's review reads `your review no longer asked`, its ticket reads `FINISHED` or `no longer assigned to you` and no branch or pull request of it is open, or a later entry says so. `why` is up to 20 characters and says which. If unsure, keep it with `maybe_done`.
+- **A date** of a ticket is filed and shown by the script, which puts what is past it or due within 7 days first in its group. Do not repeat it in the text.
+- **A recurring chore is not in the draft.** `write` adds and closes those itself, and prints them with the rest.
 - **Beyond tickets, `next` holds at most a few.** Take open questions and follow-ups the entries themselves name.
 - Write the text in Traditional Chinese, Taiwan usage. State the thing, not the person.
 
@@ -138,17 +140,35 @@ Pass the draft on standard input through a quoted heredoc. A refusal lists every
 
 ### 6. Report
 
-Five lines at most: how many items stand in each group, what was added, what was closed and why, and every `note:` line from the gather. Then name one item to pick up and why that one: what blocks another first, then the small, then the longest idle. If the board is not running, say `/board` shows the list.
+Five lines at most: how many items stand in each group, what was added, what was closed and why, and every `note:` line from the gather. Then name one item to pick up and why that one: what is past its date or due within the week first, then what blocks another, then the small, then the longest idle. If the board is not running, say `/board` shows the list.
+
+## Chores
+
+A chore shows under `next` once it is due, with how long ago it was last done and what to run, and moves to done at the next `/ulmo` after it was done. The script does all of it, and counts each as small. The 15-minute timer does not look at chores.
+
+Two need no setting up, from the times `/preflight` keeps, 30 days each: clearing the caches (`/cleanup-dev`) and reviewing the rubrics (`/nazgul reviewed`). They count as the user's own, or as work on a machine that keeps only the work list. Where a second profile is run for the first time after a work run, both lists show them until the next work run closes its copies.
+
+The user's own stand in `~/.skadi/ulmo/chores.md`, one a line; a line opening with `#` is skipped. When the user asks to add, change or drop one, edit that file:
+
+```
+更新 app 套件 | 30 天 | 到 app 跑 flutter pub upgrade | app 套件 | 自己的
+網域續約 | 2027-03-01 | 到網域商續約 | 自己的
+```
+
+- **Every so many days** — name, days, how, words, `工作` or `自己的`. It was last done when an entry of that category last held those words, in any letter case. An entry that only mentions them counts too, so choose words that a report of the work itself would use. Work never entered in the worklog leaves the chore due. On a machine without a worklog it always shows, saying its last time cannot be known.
+- **By a date** — name, date, how, `工作` or `自己的`. It shows from 30 days before. Once it is dealt with, move the date on or drop the line.
+
+A line the script cannot use is named by its number on the board, and until it is mended nothing missing from the file is closed. A name is up to 40 characters, the how up to 100, and no two lines share a name; 清快取 and 檢視審查規則 are taken by the two above.
 
 ## Pull requests, tickets and messages
 
 Pull requests are read through `gh` and `glab` with the logins this machine has: the first 100 of each kind. A forge that fails is named on the board and in the chat, and the list stands as it was. One not set up here at all is named in the chat only.
 
-Tickets are read through `~/.claude/hooks/halbarad-jira.sh` with the login `/halbarad` uses: those assigned to the user and not in a finished status, the 500 last changed. One the user opened for someone else, or is only mentioned in, is not listed. The board shows each one's key and status beside its item. One untouched for 30 days goes to the foot, unless a live branch, pull request or worklog entry carries its key; a branch or pull request that is idle itself stays with its ticket while that is listed. When Jira does not answer, the board says so and the list stands. With no login here, only the chat is told, until the list holds a ticket.
+Tickets are read through `~/.claude/hooks/halbarad-jira.sh` with the login `/halbarad` uses: those assigned to the user and not in a finished status, the 500 last changed. One the user opened for someone else, or is only mentioned in, is not listed. The board shows each one's key and status beside its item, and its due date when Jira holds one; a date set only on its epic, sprint or release is not read. One untouched for 30 days goes to the foot, unless its date is within 7 days or up to 30 days past, or a live branch, pull request or worklog entry carries its key; a branch or pull request that is idle itself stays with its ticket while that is listed. When Jira does not answer, the board says so and the list stands. With no login here, only the chat is told, until the list holds a ticket.
 
 Teams is read only when `/ulmo` runs: the messages of the last 14 days that name the user, and those already on the list however old. A private chat rarely names anyone, so what is asked there is not listed. An answered message closes an item that rests on messages alone; beside a worklog entry it is marked 可能已收尾, and beside a branch, a pull request or a ticket it waits for those to end. The text stays in `~/.skadi/ulmo/` on this machine. When Teams was not read, the chat says so, and so does the board once the list holds a message.
 
-While the board's server runs, it calls `~/.claude/hooks/ulmo.py refresh` every 15 minutes, with no model. That asks how each pull request and ticket on the list stands:
+While the board's server runs, it calls `~/.claude/hooks/ulmo.py refresh` every 15 minutes, with no model. That asks how each pull request and ticket on the list stands, and takes over each ticket's status and due date:
 
 - **All of an item's pull requests are merged or closed, and all its tickets finished or no longer the user's** — the item moves to done, saying which.
 - **Only the pull requests, or only the tickets, are known to have ended** — it stays, marked 可能已收尾. So does an item whose ticket was deleted, once its pull request has ended: that ticket never answers.
@@ -167,6 +187,8 @@ It adds nothing new: a pull request or ticket opened since comes in with the nex
 | `~/.skadi/board/todo-work.json`, `todo-personal.json` | the list, one file per category; unsorted items sit in the personal one |
 | `~/.skadi/ulmo/evidence-<profile>.md`, `.json` | the last gather |
 | `~/.skadi/ulmo/teams-<profile>.json` | the last reading of Teams, used by a gather within the hour |
+| `~/.skadi/ulmo/chores.md` | the user's recurring chores |
+| `~/.skadi/ulmo/no-worklog` | stands once the user said this machine has no worklog |
 | `~/.skadi/ulmo/next-number` | the next free number |
 | `~/.skadi/profiles/<profile>/ulmo-scope.md` | the answer to the scope question |
 

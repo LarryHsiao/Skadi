@@ -51,7 +51,7 @@ QUOTE_LIMIT = 200
 HTTP_TIMEOUT_SECONDS = 30
 DONE_CATEGORY = "done"
 OPEN_JQL = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
-TICKET_FIELDS = "summary,status,assignee,updated"
+TICKET_FIELDS = "summary,status,assignee,updated,duedate"
 KEY_RE = re.compile(r"[A-Z][A-Z0-9_]*-\d+")
 SOURCE_LINE = re.compile(r"^(\w+):\s*(\S+)\s*$")
 
@@ -320,6 +320,7 @@ def ticket_row(key, issue, me):
     fields = issue["fields"]
     return {"key": key, "summary": fields["summary"], "status": fields["status"]["name"],
             "category": fields["status"]["statusCategory"]["key"], "updated": fields["updated"],
+            "due": fields.get("duedate") or "",
             "assigned": (fields.get("assignee") or {}).get("accountId") == me}
 
 

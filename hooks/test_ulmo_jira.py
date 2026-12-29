@@ -40,6 +40,12 @@ class OpenTest(JiraCase):
                     ("jira:AB-3", "In Progress", "begun", "open", "about AB-3")]
         self.assertEqual(expected, [(t.ref, t.status, t.stage, t.state, t.title) for t in ulmo_jira.open_tickets().tickets])
 
+    def test_a_due_date_is_carried_and_none_is_empty(self):
+        dated = issue("AB-1")
+        dated["fields"]["duedate"] = "2027-01-05"
+        self.answers(search={"issues": [dated, issue("AB-2")]})
+        self.assertEqual(["2027-01-05", ""], [t.due for t in ulmo_jira.open_tickets().tickets])
+
     def test_a_failure_is_unread_with_its_reason(self):
         (Path(self.tmp.name) / "fail").write_text("HTTP 401", encoding="utf-8")
         self.assertEqual(ulmo_jira.Found(unread="HTTP 401"), ulmo_jira.open_tickets())

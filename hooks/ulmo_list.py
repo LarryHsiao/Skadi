@@ -9,8 +9,9 @@ opens the other's. A number is given once and stays with its matter for good.
 import json
 import os
 from collections import Counter
-from datetime import timedelta, timezone
+from datetime import date, timedelta, timezone
 
+from ulmo_chores import is_chore, is_kept
 from ulmo_git import STALE_AFTER, first_of
 from ulmo_jira import AWAY, ENDED, is_ticket
 from ulmo_pulls import CLOSED, MERGED, OPEN, is_pull
@@ -21,6 +22,7 @@ CHANNEL = "todo"
 DONE_KEPT = timedelta(days=7)
 TEXT_LIMITS = {"title": 40, "why": 60, "next": 100}
 DONE_WHY_LIMIT = 20
+DUE_SOON = 7  # days
 NOW, HALF, WAIT, NEXT, STALE = "now", "half", "wait", "next", "stale"
 GROUPS = (NOW, HALF, WAIT, NEXT, STALE)
 SIZES = ("小", "中", "大")
@@ -87,23 +89,72 @@ def built(draft, gathered, channels, categories, first_number, now):
     "category", "at", "moving", "must"}}, a ticket's or message's row also `status`, shown on the
     board, and `with`, the ids of the same matter, a message's also `spoken`; `stale`, what idled past
     30 days; `merged`, {category: refs of landed branches still standing}; `pulls`, `tickets` and
-    `teams`, {"at": when all of it answered, "unread": what did not}. `draft` holds `gather`,
-    `items` and `done`. Short ids are dealt anew by every gather, so a draft for another is refused.
+    `teams`, {"at": when all of it answered, "unread": what did not}; `chores`, what
+    `ulmo_chores.sorted_out` gives, which no draft speaks of. `draft` holds `gather`, `items` and
+    `done`. Short ids are dealt anew by every gather, so a draft for another is refused.
     """
-    before = {i["number"]: i for i in open_items(channels, categories)}
+    listed = open_items(channels, categories)
+    before = {i["number"]: i for i in listed if not is_routine(i)}
     _refuse_if(_shape_problems(draft, gathered))
     draft, evidence = _less_closed(draft, gathered, channels)
     _refuse_if(_problems(draft, evidence, before))
     items, number = _numbered(draft, evidence, before, max(first_number, _highest(channels) + 1), now)
-    closed = [_closed(before[d["number"]], d["why"], now) for d in draft["done"]]
-    summary = {
-        "added": [i["number"] for i in items if i["number"] not in before],
-        "closed": [c["number"] for c in closed],
-        "items": sorted(items, key=_rank),
-    }
+    routine, rested, number = _routine(gathered["chores"], [i for i in listed if is_routine(i)], number, now)
+    items += routine
+    closed = [_closed(before[d["number"]], d["why"], now) for d in draft["done"]] + rested
     filed = _filed(items, closed, channels, categories, now)
     _add_foot(filed, items, gathered, categories)
-    return filed, summary, number
+    return filed, _summary(items, closed, listed, now), number
+
+
+def _summary(items, closed, listed, now):
+    known = {i["number"] for i in listed}
+    return {
+        "added": [i["number"] for i in items if i["number"] not in known],
+        "closed": [c["number"] for c in closed],
+        "items": sorted(items, key=_ranked(now)),
+    }
+
+
+def is_routine(item):
+    """A chore's item: written by the script alone, and never joined with another."""
+    return any(is_chore(r) for r in item["refs"])
+
+
+def _routine(chores, listed, number, now):
+    """(an item for each chore that is due, those closed because it no longer is, the next free number)."""
+    old = {(i["refs"][0], i["category"]): i for i in listed}
+    items = []
+    for row in chores["due"]:
+        held = old.pop((row["ref"], row["category"]), None)
+        items.append(_routine_item(row, held, held["number"] if held else number, now))
+        number += held is None
+    told = {ref for ref, _ in old if is_kept(ref) or ref in chores["rested"]}
+    unsure = [i for (ref, _), i in old.items() if chores["unsure"] and ref not in told]
+    gone = [i for i in old.values() if i not in unsure]
+    closed = [_closed(i, chores["rested"].get(i["refs"][0], "不再列在這份清單"), now) for i in gone]
+    return items + unsure, closed, number
+
+
+def _routine_item(row, old, number, now):
+    ref = row["ref"]
+    return {
+        "number": number, "group": NEXT, "category": row["category"],
+        "title": row["title"], "why": row["why"], "next": row["next"], "size": "小", "ball": "你",
+        "maybe_done": False, "blocks": False, "at": row["at"] or (old["at"] if old else stamp(now)),
+        "refs": [ref], "answered": {}, "statuses": {ref: row["status"]} if row["status"] else {},
+        "dues": {ref: row["due"]} if row["due"] else {},
+    }
+
+
+def days_left(due, now):
+    """Whole days until the date `due`, by this machine's clock; negative once it is past."""
+    return (date.fromisoformat(due) - now.astimezone().date()).days
+
+
+def keeps_in_view(due, now):
+    """A date about to come, or not long past, keeps idle work out of the foot."""
+    return bool(due) and -STALE_AFTER.days <= days_left(due, now) <= DUE_SOON
 
 
 def _refuse_if(problems):
@@ -256,10 +307,12 @@ def _item(raw, evidence, old, number, now):
     at = max([e["at"] for e in cited] + ([old["at"]] if old else []))
     group = NOW if any(e["moving"] for e in cited) else raw["group"]
     refs = fresh_refs + [r for r in old_refs if r not in fresh_refs]
+    dues = {**(old or {}).get("dues", {}), **{e["ref"]: e["due"] for e in cited if "due" in e}}
+    idle = at < stamp(now - STALE_AFTER) and not any(keeps_in_view(due, now) for due in dues.values())
     answered = {r: how for r, how in (old or {}).get("answered", {}).items() if r not in fresh_refs}
     return {
         "number": number,
-        "group": STALE if at < stamp(now - STALE_AFTER) else group,
+        "group": STALE if idle else group,
         "category": category,
         **{name: str(raw[name]) for name in (*TEXT_LIMITS, "size", "ball")},
         "maybe_done": bool(raw.get("maybe_done")) or _maybe_answered(refs, answered, {e["ref"] for e in cited if e.get("spoken")}),
@@ -268,6 +321,7 @@ def _item(raw, evidence, old, number, now):
         "refs": refs,
         "answered": answered,
         "statuses": {**(old or {}).get("statuses", {}), **{e["ref"]: e["status"] for e in cited if "status" in e}},
+        "dues": {r: due for r, due in dues.items() if due},
     }
 
 
@@ -342,9 +396,11 @@ def _not_looked_at(item, pulls):
 
 
 def _restated(item, standing):
-    """The item with each ticket's status as Jira has it now."""
-    now_at = {r: standing[r].status for r in item["refs"] if is_ticket(r) and r in standing}
-    return {**item, "statuses": {**item.get("statuses", {}), **now_at}}
+    """The item with each ticket's status and due date as Jira has them now. An ended one is due no more."""
+    now_at = {r: standing[r] for r in item["refs"] if is_ticket(r) and r in standing}
+    dues = {**item.get("dues", {}), **{r: t.due if t.state == OPEN else "" for r, t in now_at.items()}}
+    return {**item, "statuses": {**item.get("statuses", {}), **{r: t.status for r, t in now_at.items()}},
+            "dues": {r: due for r, due in dues.items() if due}}
 
 
 def _last_asked(channel, name, of_kind, unread, now):
@@ -376,6 +432,16 @@ def _recent(done, now):
     return [d for d in done if d["at"] > stamp(now - DONE_KEPT)]
 
 
+def _ranked(now):
+    """The sorting key: within a group, what is past its date or due within the week, the earliest first, then by `_rank`."""
+    def key(item):
+        due = min(item.get("dues", {}).values(), default="")
+        pressing = bool(due) and days_left(due, now) <= DUE_SOON
+        group, *rest = _rank(item)
+        return group, not pressing, due if pressing else "", *rest
+    return key
+
+
 def _rank(item):
     """Within a group: what blocks another first, then the small, then the longest idle.
 
@@ -397,7 +463,7 @@ def _filed(items, closed, channels, categories, now):
             "channel": CHANNEL,
             "category": name,
             "updated": stamp(now),
-            "items": sorted(mine + unseen, key=_rank),
+            "items": sorted(mine + unseen, key=_ranked(now)),
             "done": done + _recent(channel["done"], now),
             "pulls": channel.get("pulls", UNASKED),
             "tickets": channel.get("tickets", UNASKED),

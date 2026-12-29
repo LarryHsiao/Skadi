@@ -27,7 +27,20 @@ def item(**changes):
 
 
 def gathered(evidence, **changes):
-    return {"scope": "all", "at": GATHER, "notes": [], "evidence": evidence, "stale": [], "merged": {}, "pulls": {"at": GATHER, "unread": []}, "tickets": {"at": GATHER, "unread": []}, "teams": {"at": GATHER, "unread": []}, **changes}
+    return {"scope": "all", "at": GATHER, "notes": [], "evidence": evidence, "stale": [], "merged": {}, "pulls": {"at": GATHER, "unread": []}, "tickets": {"at": GATHER, "unread": []}, "teams": {"at": GATHER, "unread": []}, "chores": chores(), **changes}
+
+
+def chores(*due, rested=None, unsure=False):
+    return {"due": list(due), "rested": rested or {}, "unsure": unsure}
+
+
+def chore(name="清快取", category="personal", **changes):
+    return {"ref": f"chore:{name}", "category": category, "title": name, "why": "距上次 34 天，每 30 天一次", "next": "/cleanup-dev",
+            "at": ulmo_list.stamp(NOW - 4 * DAY), "status": "距上次 34 天", "due": "", **changes}
+
+
+def day(days):
+    return f"{NOW.astimezone().date() + timedelta(days=days)}"
 
 
 class ListCase(unittest.TestCase):
@@ -406,6 +419,95 @@ class RefusalTest(ListCase):
         draft = {"gather": "2026-12-28T11:00:00Z", "items": [item(refs=["w1"])], "done": []}
         with self.assertRaisesRegex(ulmo_list.Refused, "read it again"):
             ulmo_list.built(draft, gathered({"w1": proof("worklog:a")}), self.channels, ALL, 1, NOW)
+
+
+class ChoreTest(ListCase):
+    def test_one_that_is_due_is_listed_without_a_draft_naming_it(self):
+        summary = self.run_once([], {}, chores=chores(chore()))
+        held = self.items()[0]
+        expected = (1, "next", "清快取", "距上次 34 天，每 30 天一次", "/cleanup-dev", "你", {"chore:清快取": "距上次 34 天"}, {})
+        self.assertEqual(expected, tuple(held[k] for k in ("number", "group", "title", "why", "next", "ball", "statuses", "dues")))
+        self.assertEqual(([1], []), (summary["added"], summary["closed"]))
+
+    def test_it_keeps_its_number_beside_items_of_a_draft(self):
+        self.run_once([item(refs=["w1"])], {"w1": proof("worklog:a")}, chores=chores(chore()))
+        summary = self.run_once([item(number=1), item(title="new", refs=["w1"])], {"w1": proof("worklog:b")}, chores=chores(chore(why="later")))
+        self.assertEqual({1: "t", 2: "清快取", 3: "new"}, {i["number"]: i["title"] for i in self.items()})
+        self.assertEqual(([3], ["later"]), (summary["added"], [i["why"] for i in self.items() if i["number"] == 2]))
+
+    def test_once_done_it_closes_and_comes_back_as_a_new_item(self):
+        self.run_once([], {}, chores=chores(chore()))
+        self.run_once([], {}, chores=chores(rested={"chore:清快取": "上次 12/28，還沒到期"}))
+        self.assertEqual(([], ["上次 12/28，還沒到期"]), (self.items(), [d["why"] for d in self.channels["personal"]["done"]]))
+        self.run_once([], {}, chores=chores(chore()))
+        self.assertEqual([2], [i["number"] for i in self.items()])
+
+    def test_one_taken_out_of_the_file_closes_unless_a_line_was_unusable(self):
+        self.run_once([], {}, chores=chores(chore("換濾心")))
+        self.run_once([], {}, chores=chores(unsure=True))
+        self.assertEqual(["換濾心"], [i["title"] for i in self.items()])
+        self.run_once([], {}, chores=chores(chore("換漆"), unsure=True))
+        self.run_once([], {}, chores=chores(rested={"chore:換漆": "上次 12/28，還沒到期"}, unsure=True))
+        self.assertEqual(["換濾心"], [i["title"] for i in self.items()])
+        self.run_once([], {}, chores=chores())
+        self.assertEqual(([], "不再列在這份清單"), (self.items(), self.channels["personal"]["done"][0]["why"]))
+
+    def test_one_that_stands_in_no_file_closes_whatever_the_file_holds(self):
+        self.run_once([], {}, chores=chores(chore()))
+        self.run_once([], {}, chores=chores(unsure=True))
+        self.assertEqual([], self.items())
+
+    def test_one_that_changes_category_moves_to_the_other_list(self):
+        self.run_once([], {}, chores=chores(chore()))
+        self.run_once([], {}, chores=chores(chore(category="work")))
+        self.assertEqual(([], ["清快取"]), (self.items(), [i["title"] for i in self.items("work")]))
+
+    def test_one_never_done_keeps_the_day_it_was_first_shown_and_none_goes_to_the_foot(self):
+        self.run_once([], {}, chores=chores(chore(at="")))
+        self.run_once([], {}, now=NOW + 40 * DAY, chores=chores(chore(at="")))
+        self.assertEqual((ulmo_list.stamp(NOW), "next"), (self.items()[0]["at"], self.items()[0]["group"]))
+
+    def test_a_draft_cannot_name_one(self):
+        self.run_once([], {}, chores=chores(chore()))
+        self.assertEqual(["done: 1 is not on the open list"], self.refusal([], {}, done=[{"number": 1, "why": "x"}]))
+
+    def test_a_date_of_its_own_is_carried(self):
+        self.run_once([], {}, chores=chores(chore("網域續約", status="", due=day(20))))
+        self.assertEqual(({}, {"chore:網域續約": day(20)}), (self.items()[0]["statuses"], self.items()[0]["dues"]))
+
+
+class DueTest(ListCase):
+    def ticket(self, number, due, **changes):
+        return {**proof(f"jira:A-{number}", "work", must=True, **changes), "status": "s", "due": due, "with": []}
+
+    def titles(self, *evidence):
+        """Titles as sorted, each item named by the place it had in the draft."""
+        named = {f"j{n}": e for n, e in enumerate(evidence, 1)}
+        self.run_once([item(title=short, refs=[short]) for short in named], named)
+        return [i["title"] for i in self.items("work")]
+
+    def test_past_and_near_dates_come_first_the_earliest_before_the_rest(self):
+        dues = ["", day(7), day(-3), day(8), day(0)]
+        self.assertEqual(["j3", "j5", "j2"], self.titles(*(self.ticket(n, due, age_days=9 - n) for n, due in enumerate(dues, 1)))[:3])
+
+    def test_a_date_eight_days_off_changes_no_order(self):
+        self.assertEqual(["j1", "j2"], self.titles(self.ticket(1, "", age_days=5), self.ticket(2, day(8), age_days=2)))
+
+    def test_idle_work_with_a_date_near_or_not_long_past_is_not_in_the_foot(self):
+        expected = {day(7): "half", day(-30): "half", day(8): "stale", day(-31): "stale", "": "stale"}
+        self.titles(*(self.ticket(n, due, age_days=40) for n, due in enumerate(expected, 1)))
+        self.assertEqual(expected, {i["dues"].get(i["refs"][0], ""): i["group"] for i in self.items("work")})
+
+    def test_a_date_taken_off_the_ticket_leaves_the_item(self):
+        self.titles(self.ticket(1, day(3)))
+        self.run_once([item(number=1, refs=["j1"])], {"j1": self.ticket(1, "")})
+        self.assertEqual({}, self.items("work")[0]["dues"])
+
+    def test_the_timer_keeps_the_date_as_jira_has_it_and_drops_an_ended_one(self):
+        self.run_once([item(refs=["j1", "j2"])], {"j1": self.ticket(1, day(3)), "j2": self.ticket(2, day(1))})
+        standing = {f"jira:A-{n}": Ticket(f"jira:A-{n}", state, "s", "", NOW, "t", day(5)) for n, state in ((1, "open"), (2, "ended"))}
+        settled = ulmo_list.settled(self.channels["work"], standing, [], NOW)
+        self.assertEqual({"jira:A-1": day(5)}, settled["items"][0]["dues"])
 
 
 class FileTest(unittest.TestCase):

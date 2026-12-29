@@ -31,6 +31,7 @@ class Ticket:
     stage: str
     at: datetime
     title: str
+    due: str = ""  # a date, YYYY-MM-DD, when the ticket has one
 
     def named_in(self, text):
         key = re.escape(self.ref[len(PREFIX):])
@@ -91,4 +92,4 @@ def _asked(verb, *keys):
 def _ticket(row):
     state = ENDED if row["category"] == "done" else OPEN if row["assigned"] else AWAY
     return Ticket(PREFIX + row["key"], state, row["status"], STAGES.get(row["category"], "begun"),
-                  parse_ts(row["updated"]), row["summary"])
+                  parse_ts(row["updated"]), row["summary"], row["due"])

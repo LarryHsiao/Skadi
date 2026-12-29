@@ -104,6 +104,24 @@ const heard = html([list([item(1, { refs: [`${uri}1`], statuses: { [`${uri}1`]: 
 check("who wrote and where is told once in the row and once in the detail, never the address", [2, 0, 0],
   [count(heard, "<span>Teams Ann · &lt;b&gt;Care</span>"), count(heard, "<b>Care"), count(heard, "19:abc")]);
 
+const dated = (due, changes) => item(1, { dues: { "jira:AB-1": due }, ...changes });
+const today = new Date(NOW);
+const inDays = (n) => {
+  const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + n);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const dueTold = (due) => /<span class="tdmeta"><span( class="due")?>([^<]*)</.exec(html([list([dated(due)])]))?.slice(1) ?? [];
+check("a date is told as it nears, comes and passes", [[null, "2027/3/1 到期"], ["due", "今天到期"], ["due", "已過期 3 天"], ["due", "已過期 1,000 天"]],
+  ["2027-03-01", inDays(0), inDays(-3), inDays(-1000)].map((d) => { const [mark, told] = dueTold(d); return [mark ? "due" : null, told]; }));
+check("a week off is marked, eight days are not", [true, false], [inDays(7), inDays(8)].map((d) => Boolean(dueTold(d)[0])));
+check("the earliest of several dates is told", true, html([list([item(1, { dues: { a: inDays(5), b: inDays(-2) } })])]).includes("已過期 2 天"));
+const due = [list([item(1, { blocks: true }), item(2, { dues: { a: inDays(8) } }), item(3, { size: "大", dues: { a: inDays(6) } })]),
+  list([item(4, { size: "大", dues: { a: inDays(-1) } })], { category: "work" })];
+check("past and near dates come first in their group", [4, 3, 1, 2], todoShown(due, NOW).map((i) => i.number));
+const chore = html([list([item(1, { refs: ["chore:清<快取"], statuses: { "chore:清<快取": "距上次 34 天" } })])], 1);
+check("a chore tells how long ago in its row and is named as a source", [2, true],
+  [count(chore, "<span>雜事 距上次 34 天</span>"), chore.includes("雜事 清&lt;快取")]);
+
 const { pulls, ...older } = list([item(1)]);
 check("a list written before pull requests were read still draws", true, html([older]).includes("t1"));
 const channelStamp = eval(page.match(/const channelStamp = ([^;]+);/)[1]);

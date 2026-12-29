@@ -518,8 +518,8 @@
             <td>The Attention band's writer, one channel per surface: open GitLab MRs, open GitHub PRs, Jira tickets someone else touched in the last day (the second hook ranks the five shown), and unread mail the skill hands in. A failed fetch writes <code>unknown</code>, never an old count</td>
           </tr>
           <tr>
-            <td><span class="name">ulmo</span>, <span class="name">ulmo_worklog</span>, <span class="name">ulmo_git</span>, <span class="name">ulmo_pulls</span>, <span class="name">ulmo_jira</span>, <span class="name">ulmo_teams</span>, <span class="name">ulmo_list</span></td>
-            <td>The left list's writer for <code>/ulmo</code>: gathers open work from the worklog, the repos on this machine, the user's pull requests, their Jira tickets and the Teams messages that name them, filtered by category before a model reads it, then checks the drafted list, numbers it, and files one channel per category. A draft that drops an open item, branch, pull request, ticket or message is refused whole. <code>refresh</code>, run by the board's server every 15 minutes, moves what was merged, closed or finished to done</td>
+            <td><span class="name">ulmo</span>, <span class="name">ulmo_worklog</span>, <span class="name">ulmo_git</span>, <span class="name">ulmo_pulls</span>, <span class="name">ulmo_jira</span>, <span class="name">ulmo_teams</span>, <span class="name">ulmo_chores</span>, <span class="name">ulmo_list</span></td>
+            <td>The left list's writer for <code>/ulmo</code>: gathers open work from the worklog, the repos on this machine, the user's pull requests, their Jira tickets and the Teams messages that name them, filtered by category before a model reads it, then checks the drafted list, adds the recurring chores that have come due, numbers it, and files one channel per category. A draft that drops an open item, branch, pull request, ticket or message is refused whole. <code>refresh</code>, run by the board's server every 15 minutes, moves what was merged, closed or finished to done</td>
           </tr>
           <tr>
             <td><span class="name">sweep-watches</span></td>

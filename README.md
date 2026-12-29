@@ -189,7 +189,8 @@ reads `gh` / `glab` output as UTF-8 for Windows' sake, and that path is unrun
 there too; check it with `python hooks/test_pr_review_collect.py`. Nor has
 `hooks/orthanc-folder.py` run there; check it with
 `python hooks/test_orthanc_folder.py`. `/ulmo` has run on Linux only; check it
-on macOS or Windows with `python3 hooks/test_ulmo.py` and `python3 hooks/test_ulmo_git.py`. Its GitLab
+on macOS or Windows with `python3 hooks/test_ulmo.py`,
+`python3 hooks/test_ulmo_git.py` and `python3 hooks/test_ulmo_chores.py`. Its GitLab
 and Jira halves have met recorded answers only, and its Teams half made-up readings. `hooks/send-guard.py` has not run on Windows;
 check it with `python hooks/test_send_guard.py`.
 

@@ -32,6 +32,13 @@ class UlmoCase(unittest.TestCase):
             f"## {at + timedelta(minutes=n):%Y-%m-%dT%H:%M:%SZ} — aa\n\n[{c}] {p}\n{w}. Not pushed.\n\n"
             for n, (c, p, w) in enumerate(entries))
         (self.worklog / "logs" / "day.md").write_text(text, encoding="utf-8")
+        for name in ("cleanup-dev-last-run", "nazgul-checks-last-review"):
+            self.stamped(name, days=1)
+
+    def stamped(self, name, days):
+        """/preflight's record of a chore done that many days ago."""
+        (self.skadi / "preflight").mkdir(parents=True, exist_ok=True)
+        (self.skadi / "preflight" / name).write_text(f"{int(datetime.now().timestamp()) - days * 86400}\n", encoding="utf-8")
 
     def ulmo(self, *args, profile=None, draft=None, roots=None):
         kept = {k: v for k, v in os.environ.items()
@@ -69,6 +76,23 @@ class SettingTest(UlmoCase):
     def test_once_answered_it_does_not_ask_again(self):
         self.ready()
         self.assertEqual([0, 0], [self.ulmo("gather").returncode for _ in range(2)])
+
+    def test_a_machine_said_to_have_no_worklog_gathers_the_rest_until_it_has_one(self):
+        self.ulmo("set-scope", "all")
+        self.assertEqual("worklog: none\n", self.ulmo("set-worklog", "none").stdout)
+        ran = self.ulmo("gather")
+        self.assertEqual((0, True, True), (ran.returncode, "note: 這台沒有 worklog，只看其他來源" in ran.stdout, "worklog=0" in ran.stdout))
+        self.ulmo("set-worklog", str(self.worklog))
+        self.assertIn("worklog=2", self.ulmo("gather").stdout)
+        (self.skadi / "worklog-repo.md").unlink()
+        self.assertEqual(3, self.ulmo("gather").returncode)
+
+    def test_none_covers_a_recorded_folder_that_is_gone(self):
+        self.ulmo("set-scope", "all")
+        (self.skadi / "worklog-repo.md").write_text(str(self.home / "gone"), encoding="utf-8")
+        self.assertEqual(3, self.ulmo("gather").returncode)
+        self.ulmo("set-worklog", "none")
+        self.assertEqual(0, self.ulmo("gather").returncode)
 
     def test_a_folder_without_logs_is_not_recorded(self):
         ran = self.ulmo("set-worklog", str(self.home))
@@ -212,6 +236,64 @@ class WriteTest(DraftCase):
         self.assertNotIn("boat", (self.board / "todo-work.json").read_text(encoding="utf-8"))
 
 
+class ChoreTest(DraftCase):
+    OWN = "# 我的雜事\n換船底漆 | 30 天 | 買漆 | scraped the HULL | 自己的\n對帳 | 1 天 | 開試算表 | 對帳 | 工作\n"
+
+    def run_whole(self, *args, profile=None, **changes):
+        """gather, then a draft that speaks of the entry alone; the items by title."""
+        self.ulmo("gather", *args, profile=profile)
+        ran = self.ulmo("write", profile=profile, draft=self.draft(profile or "default", **changes))
+        self.assertEqual("", ran.stderr)
+        return {i["title"]: i for f in self.board.glob("todo-*.json") for i in json.loads(f.read_text(encoding="utf-8"))["items"]}
+
+    def own(self, text):
+        (self.skadi / "ulmo").mkdir(parents=True, exist_ok=True)
+        (self.skadi / "ulmo" / "chores.md").write_text(text, encoding="utf-8")
+
+    def test_what_preflight_keeps_is_listed_when_due_and_done_once_run(self):
+        self.ready()
+        self.stamped("cleanup-dev-last-run", days=34)
+        held = self.run_whole()
+        self.assertEqual(("距上次 34 天，每 30 天一次", "/cleanup-dev", "personal"), tuple(held["清快取"][k] for k in ("why", "next", "category")))
+        self.assertNotIn("檢視審查規則", held)
+        self.stamped("cleanup-dev-last-run", days=0)
+        self.assertNotIn("清快取", self.run_whole(number=1))
+
+    def test_the_users_own_are_told_by_the_worklog(self):
+        self.ready()
+        self.own(self.OWN)
+        at = datetime.now(timezone.utc) - timedelta(days=40)
+        (self.worklog / "logs" / "old.md").write_text(f"## {at:%Y-%m-%dT%H:%M:%SZ} — aa\n\n[personal] boat\nScraped the hull.\n", encoding="utf-8")
+        held = self.run_whole()
+        self.assertEqual(("距上次 40 天，每 30 天一次", "沒有做過的紀錄，每 1 天一次"), (held["換船底漆"]["why"], held["對帳"]["why"]))
+        self.assertNotIn("換船底漆", self.evidence())
+
+    def test_a_list_of_work_never_holds_ones_own(self):
+        self.ulmo("set-worklog", str(self.worklog))
+        self.own(self.OWN + "看牙 | 五月 | 打電話 | 自己的\n")
+        self.stamped("cleanup-dev-last-run", days=34)
+        held = self.run_whole(profile="work")
+        self.assertEqual({"a", "對帳", "清快取"}, set(held))
+        files = "".join(p.read_text(encoding="utf-8") for p in (*self.board.glob("*.json"), *(self.skadi / "ulmo").glob("evidence-*")))
+        self.assertEqual((False, False, True), ("船" in files, "看牙" in files, "第 4 行看不懂" in files))
+
+    def test_two_profiles_on_one_machine_list_the_shared_chores_once(self):
+        self.ready()
+        self.stamped("cleanup-dev-last-run", days=34)
+        self.run_whole()
+        self.assertIn("chores=0", self.ulmo("gather", profile="work").stdout)
+
+    def test_without_a_worklog_ones_own_say_so_and_the_shared_ones_stand(self):
+        self.ulmo("set-scope", "all")
+        self.ulmo("set-worklog", "none")
+        self.own(self.OWN)
+        self.stamped("cleanup-dev-last-run", days=34)
+        self.ulmo("gather")
+        self.ulmo("write", draft={**self.draft(), "items": []})
+        held = {i["title"]: i["why"] for i in json.loads((self.board / "todo-personal.json").read_text(encoding="utf-8"))["items"]}
+        self.assertEqual({"清快取": "距上次 34 天，每 30 天一次", "換船底漆": "這台沒有 worklog，查不到上次時間，每 30 天一次"}, held)
+
+
 class PullTest(DraftCase):
     OWN, ASKED = "github.com/acme/ledger#1", "github.com/me/boat#2"
 
@@ -344,9 +426,9 @@ class TicketTest(DraftCase):
     def recorded(self, name, held):
         (self.jira / f"{name}.json").write_text(json.dumps(held), encoding="utf-8")
 
-    def issue(self, key, category="indeterminate", assignee="me", idle_days=2):
+    def issue(self, key, category="indeterminate", assignee="me", idle_days=2, due=None):
         at = f"{datetime.now(timezone.utc) - timedelta(days=idle_days):%Y-%m-%dT%H:%M:%SZ}"
-        return {"key": key, "fields": {"summary": f"about {key}", "updated": at, "assignee": {"accountId": assignee},
+        return {"key": key, "fields": {"summary": f"about {key}", "updated": at, "assignee": {"accountId": assignee}, "duedate": due,
                                        "status": {"name": f"{category} status", "statusCategory": {"key": category}}}}
 
     def pull_naming(self, key, idle_days=2):
@@ -404,6 +486,16 @@ class TicketTest(DraftCase):
             told[name] = json.loads((self.skadi / "ulmo" / "evidence-default.json").read_text(encoding="utf-8"))["tickets"]["unread"]
             (self.board / "todo-work.json").unlink(missing_ok=True)
         self.assertEqual({"listed": ["全部"], "bare": []}, told)
+
+    def test_a_due_date_is_shown_filed_and_keeps_an_idle_ticket_listed(self):
+        due = f"{datetime.now().date() + timedelta(days=3)}"
+        self.recorded("search", {"issues": [self.issue("AB-1", idle_days=40, due=due), self.issue("AB-2", idle_days=40)]})
+        self.ready("work")
+        self.assertIn("jira=2", self.ulmo("gather").stdout)
+        self.assertIn(f"j1 [work] AB-1 indeterminate status, begun, due {due}, last ", self.evidence())
+        self.ulmo("write", draft=self.draft(refs=["j1"]))
+        held = self.filed()
+        self.assertEqual(({"jira:AB-1": due}, "half", ["AB-2 · about AB-2"]), (held["items"][0]["dues"], held["items"][0]["group"], held["stale"]))
 
     def test_an_idle_ticket_goes_to_the_foot_unless_live_work_names_it(self):
         self.recorded("search", {"issues": [self.issue("AB-1", idle_days=31), self.issue("AB-2", idle_days=31)]})

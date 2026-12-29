@@ -3,10 +3,10 @@
 
     ulmo.py teams-ask [work|personal|all]  say whether Teams is to be read, from when, and which listed messages to look at again
     ulmo.py teams [work|personal|all]    keep the reading of Teams on stdin for the next gather, and move what was answered to done
-    ulmo.py gather [work|personal|all]   read the worklog, git, pull requests and Jira, write the evidence file, print its path
+    ulmo.py gather [work|personal|all]   read the worklog, git, pull requests, Jira and the chores file, write the evidence file, print its path
     ulmo.py write                        check the draft on stdin and write the list the board shows
     ulmo.py refresh                      ask how the listed pull requests and tickets stand, and move what is finished to done
-    ulmo.py set-worklog <folder>         record where this machine's worklog clone stands
+    ulmo.py set-worklog <folder>|none    record where this machine's worklog clone stands, or that it has none
     ulmo.py set-scope <work|personal|all>  record what this profile looks at
 
 `gather` filters by category before anything reaches the model, and `write`
@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+import ulmo_chores
 import ulmo_git
 import ulmo_jira
 import ulmo_list
@@ -45,7 +46,7 @@ from ulmo_worklog import PERSONAL, UNSORTED, WORK
 ALL = "all"
 SCOPES = {WORK: {WORK}, PERSONAL: {PERSONAL}, ALL: {WORK, PERSONAL, UNSORTED}}
 NEEDS_SETTING = 3
-GATHERED = ("scope", "at", "notes", "evidence", "stale", "merged", "pulls", "tickets", "teams")
+GATHERED = ("scope", "at", "notes", "evidence", "stale", "merged", "pulls", "tickets", "teams", "chores")
 REASON_SHOWN = 120
 TEXT_SHOWN = 300
 SKADI = Path.home() / ".skadi"
@@ -55,6 +56,9 @@ HANDOFF = Path(os.environ.get("HANDOFF_ROOT") or SKADI / "handoff")
 MY_NAMES = SKADI / "vor" / "me.names"  # /gwaihir reads the same
 COMPANY_ORGS = SKADI / "company-orgs.md"
 NEXT_NUMBER = SKADI / "ulmo" / "next-number"
+NO_WORKLOG = SKADI / "ulmo" / "no-worklog"  # stands once the user said this machine has none
+CHORES = SKADI / "ulmo" / "chores.md"
+PREFLIGHT = SKADI / "preflight"
 HOOKS = Path(__file__).resolve().parent
 
 
@@ -84,10 +88,14 @@ def settled_scope(asked):
     stored = first_line(scope_file())
     if stored and stored not in SCOPES:
         raise ulmo_list.Unreadable(f"{scope_file()} says `{stored}`; it must be one of {', '.join(SCOPES)}")
-    if profile() == WORK or stored == WORK:
+    if is_locked():
         note = f"this profile is locked to work; `{asked}` was not applied" if asked and asked != WORK else ""
         return WORK, note
     return asked or stored or (PERSONAL if profile() == PERSONAL else ""), ""
+
+
+def is_locked():
+    return WORK in (profile(), first_line(scope_file()))
 
 
 def work_root():
@@ -174,7 +182,7 @@ def gather(asked=""):
     scope, scope_note = settled_scope(asked)
     missing = [] if scope else [missing_scope()]
     try:
-        repo = ulmo_worklog.repo_at(POINTER)
+        repo = worklog_repo()
     except ulmo_worklog.WorklogMissing as gap:
         missing.append(f"worklog: {gap}")
     if missing:
@@ -190,9 +198,33 @@ def gather(asked=""):
     unsorted = {"worklog": sum(1 for e in entries if e.category == UNSORTED), "repo": repos_unsorted, "PR": pulls.unsorted}
     notes = [scope_note, *log_notes, *git_notes(found), "" if UNSORTED in categories else unsorted_note(unsorted),
              "Teams 的訊息太多，只看了一部分" if read.cut else ""]
-    file_gathered(scope, [n for n in notes if n], Sources(found, pulls, tickets, read), recent, now)
+    chores, chore_note = read_chores(entries, repo is not None, categories, now)
+    file_gathered(scope, [n for n in [*notes, chore_note] if n], Sources(found, pulls, tickets, read, chores), recent, now)
     print("".join(f"note: {n}\n" for n in pull_notes(pulls) + ticket_notes(tickets) + teams_notes(read)), end="")
     return 0
+
+
+def worklog_repo():
+    """This machine's clone, or None where the user said there is none."""
+    try:
+        return ulmo_worklog.repo_at(POINTER)
+    except ulmo_worklog.WorklogMissing:
+        if NO_WORKLOG.is_file():
+            return None
+        raise
+
+
+def read_chores(entries, has_worklog, categories, now):
+    """(the chores of this scope, sorted into due and not, a note on the lines that could not be used).
+
+    The two every machine has are the user's own, or work where the only list is
+    the work one: a second profile beside it would show them twice.
+    """
+    only_work = is_locked() and not (BOARD / f"todo-{PERSONAL}.json").exists()
+    own, bad = ulmo_chores.own(CHORES, entries)
+    mine = [c for c in ulmo_chores.kept(PREFLIGHT, WORK if only_work else PERSONAL) + own if c.category in categories]
+    note = f"雜事檔 {CHORES.name} 第 {'、'.join(map(str, bad))} 行看不懂，沒列" if bad else ""
+    return ulmo_chores.sorted_out(mine, bad, has_worklog, now), note
 
 
 def scan_repos(entries, categories, now):
@@ -223,6 +255,7 @@ class Sources:
     pulls: Pulls
     tickets: ulmo_jira.Found
     teams: ulmo_teams.Found
+    chores: dict
 
 
 def read_pulls(sorting, cloned, categories):
@@ -251,7 +284,8 @@ def teams_notes(read):
 def file_gathered(scope, notes, sources, recent, now):
     """Write the page the model reads and the record `write` checks it by; say where."""
     found, pulls, tickets = sources.git, sources.pulls, sources.tickets
-    before = ulmo_list.open_items(ulmo_list.load(BOARD, SCOPES[scope]), SCOPES[scope])
+    listed = ulmo_list.open_items(ulmo_list.load(BOARD, SCOPES[scope]), SCOPES[scope])
+    before = [i for i in listed if not ulmo_list.is_routine(i)]
     evidence, foot = sifted(sources, recent, now)
     gathered = {
         "scope": scope,
@@ -263,16 +297,19 @@ def file_gathered(scope, notes, sources, recent, now):
         "pulls": pulls.stamped(now),
         "tickets": tickets_stamped(tickets, before, now),
         "teams": teams_stamped(sources.teams, before),
+        "chores": sources.chores,
     }
     ulmo_list.replace_file(evidence_file(), json.dumps(gathered, ensure_ascii=False))
     page = evidence_file().with_suffix(".md")
     ulmo_list.replace_file(page, evidence_page(gathered, before, sources, ulmo_worklog.excerpts(recent)))
-    print(f"scope={scope}\nread={page}\nopen={len(before)} git={len(found.rows)} pulls={len(pulls.rows)} jira={len(tickets.tickets)} teams={count_of(evidence, ulmo_teams.is_message)} worklog={len(recent)}")
+    print(f"scope={scope}\nread={page}\nopen={len(before)} git={len(found.rows)} pulls={len(pulls.rows)} jira={len(tickets.tickets)} teams={count_of(evidence, ulmo_teams.is_message)} worklog={len(recent)} chores={len(sources.chores['due'])}")
     print("".join(f"note: {n}\n" for n in notes), end="")
 
 
 def read_worklog(repo, categories, now):
     """(every entry on this machine and on GitHub, notes on what is late or unread)."""
+    if repo is None:
+        return [], ["這台沒有 worklog，只看其他來源"]
     current = ulmo_worklog.fetched(repo)
     local, remote = ulmo_worklog.local_entries(repo), ulmo_worklog.remote_entries(repo)
     entries = ulmo_worklog.joined(local, remote or [])
@@ -367,17 +404,18 @@ def named_by(sources):
 
 
 def fresh_tickets(named, sources, recent, now):
-    """Those touched in the last 30 days, in Jira or by a branch, a pull request, a message or a worklog entry that names them."""
+    """Those touched in the last 30 days, in Jira or by a branch, a pull request, a message or a worklog entry
+    that names them, and those whose date is near."""
     since = now - ulmo_git.STALE_AFTER
     touched = {r.ref for r in sources.git.rows if r.state != ulmo_git.STALE} | {p.ref for _, p in sources.pulls.rows if p.at >= since}
     told = " ".join([e.text for e in recent if e.category == WORK and e.at >= since] + [m.text for m in sources.teams.messages if m.at >= since])
-    return [t for t in sources.tickets.tickets if t.at >= since or touched & set(named[t.ref]) or t.named_in(told)]
+    return [t for t in sources.tickets.tickets if t.at >= since or ulmo_list.keeps_in_view(t.due, now) or touched & set(named[t.ref]) or t.named_in(told)]
 
 
 def ticket_evidence(tickets, named, evidence):
     short = {e["ref"]: name for name, e in evidence.items()}
     return {f"j{n}": {"ref": t.ref, "category": WORK, "at": ulmo_list.stamp(t.at), "moving": False, "must": True,
-                      "status": t.status, "with": [short[r] for r in named[t.ref] if r in short]} for n, t in enumerate(tickets, 1)}
+                      "status": t.status, "due": t.due, "with": [short[r] for r in named[t.ref] if r in short]} for n, t in enumerate(tickets, 1)}
 
 
 def ticket_foot(ticket):
@@ -478,7 +516,8 @@ def message_line(name, message, evidence):
 def ticket_line(name, ticket, evidence):
     held = evidence[name]["with"]
     seen = f", one matter with {' '.join(held)}" if held else ""
-    return f"{name} [{WORK}] {told_as(ticket.ref)} {ticket.status}, {ticket.stage}{seen}, last {local_time(ticket.at)} | {ticket.title}"
+    due = f", due {ticket.due}" if ticket.due else ""
+    return f"{name} [{WORK}] {told_as(ticket.ref)} {ticket.status}, {ticket.stage}{due}{seen}, last {local_time(ticket.at)} | {ticket.title}"
 
 
 def open_line(item, states):
@@ -559,8 +598,7 @@ def refresh():
     Nothing is locked: a `write` in the moment between that opening and the
     saving would still be lost, and its items come back with the next gather.
     """
-    locked = WORK in (profile(), first_line(scope_file()))
-    categories = SCOPES[WORK if locked else ALL]
+    categories = SCOPES[WORK if is_locked() else ALL]
     listed = ulmo_list.open_items(ulmo_list.load(BOARD, categories), categories)
     refs = sorted({r for i in listed for r in i["refs"] if ulmo_pulls.is_pull(r) or ulmo_jira.is_ticket(r)})
     if not refs:
@@ -578,11 +616,17 @@ def refresh():
 
 
 def set_worklog(folder):
+    if folder == "none":
+        ulmo_list.replace_file(NO_WORKLOG, "this machine has no worklog\n")
+        print("worklog: none")
+        return 0
     repo = Path(folder).expanduser().resolve()
     if not (repo / "logs").is_dir():
         print(f"ulmo: no logs/ folder at {repo}", file=sys.stderr)
         return 1
     ulmo_list.replace_file(POINTER, f"{repo}\n")
+    if NO_WORKLOG.exists():
+        NO_WORKLOG.unlink()
     print(f"worklog: {repo}")
     return 0
 
