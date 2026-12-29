@@ -417,8 +417,7 @@ def fresh_tickets(named, sources, recent, now):
 def ticket_evidence(tickets, named, evidence):
     short = {e["ref"]: name for name, e in evidence.items()}
     return {f"j{n}": {"ref": t.ref, "category": WORK, "at": ulmo_list.stamp(t.at), "moving": False, "must": True,
-                      "status": t.status, "due": t.due, "release": t.release, "sprint": t.sprint,
-                      "with": [short[r] for r in named[t.ref] if r in short]} for n, t in enumerate(tickets, 1)}
+                      **ulmo_list.told_now(t), "with": [short[r] for r in named[t.ref] if r in short]} for n, t in enumerate(tickets, 1)}
 
 
 def ticket_foot(ticket):

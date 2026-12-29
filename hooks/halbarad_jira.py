@@ -319,11 +319,11 @@ def run_window(args):
 
 
 def sprint_field():
-    """The id of the site's sprint field, or "" when it has none or does not say: only the sprint is lost then."""
+    """The id of the site's sprint field, or "" when it has none, or None when it does not say: only the sprint is lost then."""
     try:
         fields = fetch("/rest/api/3/field")
     except JiraFailure:
-        return ""
+        return None
     return next((f["id"] for f in fields if (f.get("schema") or {}).get("custom") == SPRINT_KIND), "")
 
 
@@ -344,13 +344,13 @@ def sprint_end(sprints):
 
 
 def ticket_row(key, issue, me, sprint):
-    """`sprint` is the id of the site's sprint field, or "". A release's date stands in only for a missing due date."""
+    """`sprint` is what `sprint_field` gave. A release's date stands in only for a missing due date."""
     fields = issue["fields"]
     due = fields.get("duedate") or ""
     return {"key": key, "summary": fields["summary"], "status": fields["status"]["name"],
             "category": fields["status"]["statusCategory"]["key"], "updated": fields["updated"],
             "due": due, "release": "" if due else release_date(fields.get("fixVersions")),
-            "sprint": sprint_end(fields.get(sprint)),
+            "sprint": None if sprint is None else sprint_end(fields.get(sprint)),
             "assigned": (fields.get("assignee") or {}).get("accountId") == me}
 
 

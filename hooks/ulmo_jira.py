@@ -33,7 +33,7 @@ class Ticket:
     title: str
     due: str = ""  # a date, YYYY-MM-DD, when the ticket has one
     release: str = ""  # the date of its next release, when it has no due date
-    sprint: str = ""  # the date its running sprint ends on
+    sprint: str = ""  # the date its running sprint ends on; None when Jira did not tell of sprints
 
     def named_in(self, text):
         key = re.escape(self.ref[len(PREFIX):])

@@ -83,11 +83,13 @@ class OpenTest(JiraCase):
         with mock.patch.dict(os.environ, {"TZ": "Asia/Taipei"}):
             self.assertEqual("2027-01-10", self.dated(customfield_7=[{"state": "active", "endDate": "2027-01-09T16:00:00.000Z"}]).sprint)
 
-    def test_with_no_sprint_field_to_be_found_the_rest_stands(self):
+    def test_with_no_answer_on_the_sprint_field_the_rest_stands_and_the_sprint_is_unknown(self):
         ticket = self.dated(duedate="2027-03-01", customfield_7=[{"state": "active", "endDate": "2027-01-09T12:00:00.000Z"}])
-        self.assertEqual(("2027-03-01", ""), (ticket.due, ticket.sprint))
+        self.assertEqual(("2027-03-01", None), (ticket.due, ticket.sprint))
+
+    def test_a_site_with_no_sprint_field_has_no_sprint(self):
         self.answers(field=[{"id": "customfield_7", "schema": {"custom": "other"}}])
-        self.assertEqual(("2027-03-01", ""), (self.dated(duedate="2027-03-01").due, ulmo_jira.open_tickets().tickets[0].sprint))
+        self.assertEqual("", self.dated().sprint)
 
     def test_a_failure_is_unread_with_its_reason(self):
         (Path(self.tmp.name) / "fail").write_text("HTTP 401", encoding="utf-8")

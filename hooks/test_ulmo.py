@@ -537,6 +537,20 @@ class TicketTest(DraftCase):
         due, held = self.rewritten(search={"issues": []})
         self.assertEqual(({"jira:AB-1": due}, {"jira:AB-1": "indeterminate status"}), (held["dues"], held["statuses"]))
 
+    def test_a_cited_one_keeps_its_sprint_when_the_field_is_not_told(self):
+        ends = f"{datetime.now().date() + timedelta(days=3)}"
+        held = self.issue("AB-1")
+        held["fields"]["customfield_7"] = [{"state": "active", "endDate": f"{ends}T12:00:00.000Z"}]
+        self.recorded("search", {"issues": [held]})
+        self.recorded("field", [{"id": "customfield_7", "schema": {"custom": "com.pyxis.greenhopper.jira:gh-sprint"}}])
+        self.ready("work")
+        self.ulmo("gather")
+        self.ulmo("write", draft=self.draft(refs=["j1"]))
+        (self.jira / "field.json").unlink()
+        self.ulmo("gather")
+        self.assertEqual("", self.ulmo("write", draft=self.draft(number=1, refs=["j1"])).stderr)
+        self.assertEqual({"jira:AB-1": ends}, self.filed()["items"][0]["sprints"])
+
     def test_an_idle_one_left_to_the_foot_takes_its_date_too(self):
         _, held = self.rewritten(search={"issues": [self.issue("AB-1", idle_days=40)]})
         self.assertEqual({}, held["dues"])

@@ -96,8 +96,9 @@ def built(draft, gathered, channels, categories, first_number, now):
     anew by every gather, so a draft for another is refused.
     """
     listed = open_items(channels, categories)
-    before = {i["number"]: _restated(i, gathered["standing"]) for i in listed if not is_routine(i)}
     _refuse_if(_shape_problems(draft, gathered))
+    gathered = _brought_up(gathered, channels)
+    before = {i["number"]: _restated(i, gathered["standing"]) for i in listed if not is_routine(i)}
     draft, evidence = _less_closed(draft, gathered, channels)
     _refuse_if(_problems(draft, evidence, before))
     items, number = _numbered(draft, evidence, before, max(first_number, _highest(channels) + 1), now)
@@ -191,6 +192,17 @@ def _shape_problems(draft, gathered):
     if not isinstance(done, list) or not all(isinstance(x, dict) for x in draft["items"] + done):
         return ["`items` and `done` must be lists of objects"]
     return []
+
+
+def _brought_up(gathered, channels):
+    """`gathered` with what `refresh` heard of a listed ticket since, once Jira had answered it in full."""
+    later = [i for c in channels.values() if c.get("tickets", UNASKED)["at"] > gathered["at"] for i in c["items"]]
+    newer = {
+        r: {"status": i["statuses"][r], **{name: i.get(kind, {}).get(r, "") for kind, name in DATES.items()}}
+        for i in later for r in i["refs"] if is_ticket(r) and r in i.get("statuses", {})
+    }
+    evidence = {short: {**e, **newer.get(e["ref"], {})} for short, e in gathered["evidence"].items()}
+    return {**gathered, "evidence": evidence, "standing": {**gathered["standing"], **newer}}
 
 
 def _less_closed(draft, gathered, channels):
@@ -413,8 +425,9 @@ def _not_looked_at(item, pulls):
 
 
 def told_now(ticket):
-    """What an item shows of a ticket. One that ended or is no longer the user's keeps no date."""
-    return {"status": ticket.status, **{name: getattr(ticket, name) if ticket.state == OPEN else "" for name in DATES.values()}}
+    """What an item shows of a ticket, less what Jira did not tell. One that ended or is no longer the user's keeps no date."""
+    dates = {name: getattr(ticket, name) if ticket.state == OPEN else "" for name in DATES.values()}
+    return {"status": ticket.status, **{name: on for name, on in dates.items() if on is not None}}
 
 
 def _restated(item, told):

@@ -519,6 +519,39 @@ class DueTest(ListCase):
         self.assertEqual(({"jira:A-1": "Review"}, {}, {}, {"jira:A-1": day(5)}, "stale"),
                          tuple(held[k] for k in ("statuses", "dues", "releases", "sprints", "group")))
 
+    def told(self, due, status="old"):
+        return {"jira:A-1": {"status": status, "due": due, "release": "", "sprint": ""}}
+
+    def refreshed(self, at, unread=()):
+        """The list once the timer asked at `at`, and Jira told of another date."""
+        self.run_once([item(refs=["j1"])], {"j1": self.ticket(1, day(3))})
+        standing = {"jira:A-1": Ticket("jira:A-1", "open", "Review", "", NOW, "t", day(9))}
+        self.channels["work"] = ulmo_list.settled(self.channels["work"], standing, list(unread), at)
+
+    def test_what_the_timer_heard_after_the_gather_is_not_undone(self):
+        for raw, evidence in ((item(number=1), {}), (item(number=1, refs=["j1"]), {"j1": self.ticket(1, day(3))}),
+                              (item(refs=["j1"]), {"j1": self.ticket(1, day(3))})):
+            self.setUp()
+            self.refreshed(NOW + timedelta(minutes=1))
+            self.run_once([raw], evidence, standing=self.told(day(3)))
+            self.assertEqual(({"jira:A-1": "Review"}, {"jira:A-1": day(9)}), (self.items("work")[0]["statuses"], self.items("work")[0]["dues"]))
+
+    def test_the_gather_wins_over_a_timer_that_ran_before_it_or_was_not_answered_in_full(self):
+        for at, unread in ((NOW - 2 * DAY, ()), (NOW + timedelta(minutes=1), ("jira:A-2",))):
+            self.setUp()
+            self.refreshed(at, unread)
+            self.run_once([item(number=1)], {}, standing=self.told(day(4)))
+            self.assertEqual(({"jira:A-1": "old"}, {"jira:A-1": day(4)}), (self.items("work")[0]["statuses"], self.items("work")[0]["dues"]))
+
+    def test_a_sprint_jira_did_not_tell_of_is_kept_and_one_that_is_over_is_not(self):
+        for sprint, expected in ((None, {"jira:A-1": day(4)}), ("", {})):
+            self.setUp()
+            self.run_once([item(refs=["j1"])], {"j1": self.ticket(1, "", sprint=day(4))})
+            told = Ticket("jira:A-1", "open", "s", "", NOW, "t", "", "", sprint)
+            self.assertEqual(expected, ulmo_list.settled(self.channels["work"], {"jira:A-1": told}, [], NOW)["items"][0]["sprints"])
+            self.run_once([item(number=1)], {}, standing={"jira:A-1": ulmo_list.told_now(told)})
+            self.assertEqual(expected, self.items("work")[0]["sprints"])
+
     def test_a_ticket_jira_says_nothing_of_keeps_what_it_had(self):
         self.run_once([item(refs=["j1"])], {"j1": self.ticket(1, day(3))})
         self.run_once([item(number=1)], {})
