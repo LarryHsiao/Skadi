@@ -27,7 +27,7 @@ def item(**changes):
 
 
 def gathered(evidence, **changes):
-    return {"scope": "all", "at": GATHER, "notes": [], "evidence": evidence, "stale": [], "merged": {}, "pulls": {"at": GATHER, "unread": []}, "tickets": {"at": GATHER, "unread": []}, "teams": {"at": GATHER, "unread": []}, "chores": chores(), **changes}
+    return {"scope": "all", "at": GATHER, "notes": [], "evidence": evidence, "stale": [], "merged": {}, "pulls": {"at": GATHER, "unread": []}, "tickets": {"at": GATHER, "unread": []}, "teams": {"at": GATHER, "unread": []}, "chores": chores(), "standing": {}, **changes}
 
 
 def chores(*due, rested=None, unsure=False):
@@ -510,6 +510,19 @@ class DueTest(ListCase):
     def test_idle_work_with_a_release_near_is_not_in_the_foot_but_with_a_sprint_alone_is(self):
         self.titles(self.ticket(1, "", release=day(3), age_days=40), self.ticket(2, "", sprint=day(3), age_days=40))
         self.assertEqual({"j1": "half", "j2": "stale"}, {i["title"]: i["group"] for i in self.items("work")})
+
+    def test_a_ticket_not_cited_this_run_takes_what_jira_says_now(self):
+        first = {"j1": self.ticket(1, day(3), release=day(3), sprint=day(3), age_days=40)}
+        self.run_once([item(refs=["j1"])], first)
+        self.run_once([item(number=1)], {}, standing={"jira:A-1": {"status": "Review", "due": "", "release": "", "sprint": day(5)}})
+        held = self.items("work")[0]
+        self.assertEqual(({"jira:A-1": "Review"}, {}, {}, {"jira:A-1": day(5)}, "stale"),
+                         tuple(held[k] for k in ("statuses", "dues", "releases", "sprints", "group")))
+
+    def test_a_ticket_jira_says_nothing_of_keeps_what_it_had(self):
+        self.run_once([item(refs=["j1"])], {"j1": self.ticket(1, day(3))})
+        self.run_once([item(number=1)], {})
+        self.assertEqual(({"jira:A-1": "s"}, {"jira:A-1": day(3)}), (self.items("work")[0]["statuses"], self.items("work")[0]["dues"]))
 
     def test_the_timer_takes_over_the_release_and_the_sprint(self):
         self.run_once([item(refs=["j1", "j2"])], {f"j{n}": self.ticket(n, "", release=day(3), sprint=day(2)) for n in (1, 2)})

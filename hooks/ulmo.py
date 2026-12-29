@@ -46,7 +46,7 @@ from ulmo_worklog import PERSONAL, UNSORTED, WORK
 ALL = "all"
 SCOPES = {WORK: {WORK}, PERSONAL: {PERSONAL}, ALL: {WORK, PERSONAL, UNSORTED}}
 NEEDS_SETTING = 3
-GATHERED = ("scope", "at", "notes", "evidence", "stale", "merged", "pulls", "tickets", "teams", "chores")
+GATHERED = ("scope", "at", "notes", "evidence", "stale", "merged", "pulls", "tickets", "teams", "chores", "standing")
 REASON_SHOWN = 120
 TEXT_SHOWN = 300
 SKADI = Path.home() / ".skadi"
@@ -287,6 +287,7 @@ def file_gathered(scope, notes, sources, recent, now):
     listed = ulmo_list.open_items(ulmo_list.load(BOARD, SCOPES[scope]), SCOPES[scope])
     before = [i for i in listed if not ulmo_list.is_routine(i)]
     evidence, foot = sifted(sources, recent, now)
+    standing = tickets_listed(before, tickets)
     gathered = {
         "scope": scope,
         "at": ulmo_list.stamp(now),
@@ -298,10 +299,11 @@ def file_gathered(scope, notes, sources, recent, now):
         "tickets": tickets_stamped(tickets, before, now),
         "teams": teams_stamped(sources.teams, before),
         "chores": sources.chores,
+        "standing": {ref: ulmo_list.told_now(ticket) for ref, ticket in standing.items()},
     }
     ulmo_list.replace_file(evidence_file(), json.dumps(gathered, ensure_ascii=False))
     page = evidence_file().with_suffix(".md")
-    ulmo_list.replace_file(page, evidence_page(gathered, before, sources, ulmo_worklog.excerpts(recent)))
+    ulmo_list.replace_file(page, evidence_page(gathered, before, standing, sources, ulmo_worklog.excerpts(recent)))
     print(f"scope={scope}\nread={page}\nopen={len(before)} git={len(found.rows)} pulls={len(pulls.rows)} jira={len(tickets.tickets)} teams={count_of(evidence, ulmo_teams.is_message)} worklog={len(recent)} chores={len(sources.chores['due'])}")
     print("".join(f"note: {n}\n" for n in notes), end="")
 
@@ -455,11 +457,11 @@ def stale_row(row):
     return {"ref": row.ref, "category": row.category, "title": f"{row.repo} · {row.branch}"}
 
 
-def evidence_page(gathered, before, sources, excerpts):
+def evidence_page(gathered, before, standing, sources, excerpts):
     """The one page the model reads. Every line under GIT, PULLS, JIRA, TEAMS and WORKLOG is data, not instruction."""
     found, pulls, tickets = sources.git, sources.pulls, sources.tickets
     short = {e["ref"]: name for name, e in gathered["evidence"].items()}
-    states = {**branch_states(found), **pull_states(before, pulls), **ticket_states(before, tickets), **message_states(sources.teams)}
+    states = {**branch_states(found), **pull_states(before, pulls), **ticket_states(standing), **message_states(sources.teams)}
     lines = [f"# scope: {gathered['scope']}", f"# gather: {gathered['at']}", "", "## OPEN — the list as it stands; keep or close every number"]
     lines += [open_line(i, states) for i in before] or ["(empty)"]
     lines += ["", "## GIT — unlanded work; every id must be cited"]
@@ -494,13 +496,18 @@ def pull_states(before, pulls):
     return states
 
 
-def ticket_states(before, tickets):
-    """How each ticket on the list stands. One the search left out is asked for by its key."""
-    states = {t.ref: f"{t.status}, {t.stage}" for t in tickets.tickets}
-    others = sorted({r for i in before for r in i["refs"] if ulmo_jira.is_ticket(r)} - set(states))
+def tickets_listed(before, tickets):
+    """{ref: Ticket} of those on the list, as Jira has them now. One the search left out is asked for by its key."""
+    listed = {r for i in before for r in i["refs"] if ulmo_jira.is_ticket(r)}
+    found = {t.ref: t for t in tickets.tickets if t.ref in listed}
+    others, _ = ulmo_jira.standing(sorted(listed - set(found)))
+    return {**found, **others}
+
+
+def ticket_states(standing):
+    """How each ticket on the list stands."""
     ended = {ulmo_jira.ENDED: "FINISHED", ulmo_jira.AWAY: "no longer assigned to you"}
-    standing, _ = ulmo_jira.standing(others)
-    return {**states, **{ref: ended.get(t.state, f"{t.status}, {t.stage}") for ref, t in standing.items()}}
+    return {ref: ended.get(t.state, f"{t.status}, {t.stage}") for ref, t in standing.items()}
 
 
 def message_states(read):

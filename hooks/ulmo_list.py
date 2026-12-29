@@ -91,11 +91,12 @@ def built(draft, gathered, channels, categories, first_number, now):
     board, and `with`, the ids of the same matter, a message's also `spoken`; `stale`, what idled past
     30 days; `merged`, {category: refs of landed branches still standing}; `pulls`, `tickets` and
     `teams`, {"at": when all of it answered, "unread": what did not}; `chores`, what
-    `ulmo_chores.sorted_out` gives, which no draft speaks of. `draft` holds `gather`, `items` and
-    `done`. Short ids are dealt anew by every gather, so a draft for another is refused.
+    `ulmo_chores.sorted_out` gives, which no draft speaks of; `standing`, {ref: `told_now`} of the
+    listed tickets that answered. `draft` holds `gather`, `items` and `done`. Short ids are dealt
+    anew by every gather, so a draft for another is refused.
     """
     listed = open_items(channels, categories)
-    before = {i["number"]: i for i in listed if not is_routine(i)}
+    before = {i["number"]: _restated(i, gathered["standing"]) for i in listed if not is_routine(i)}
     _refuse_if(_shape_problems(draft, gathered))
     draft, evidence = _less_closed(draft, gathered, channels)
     _refuse_if(_problems(draft, evidence, before))
@@ -390,7 +391,8 @@ def settled(channel, standing, unread, now):
     `refreshed` tells the page to redraw; `updated` stays the time of the last sorting.
     """
     items, closed = [], []
-    for item in (_restated(i, standing) for i in channel["items"]):
+    told = {r: told_now(t) for r, t in standing.items() if is_ticket(r)}
+    for item in (_restated(i, told) for i in channel["items"]):
         pulls, tickets = ([standing.get(r) for r in item["refs"] if of_kind(r)] for of_kind in (is_pull, is_ticket))
         ended = [all(m and m.state != OPEN for m in kind) for kind in (pulls, tickets) if kind]
         if not any(ended):
@@ -410,12 +412,16 @@ def _not_looked_at(item, pulls):
     return unanswered | {r for r in item["refs"] if r.startswith("git:")} - {p.branch for p in pulls}
 
 
-def _restated(item, standing):
-    """The item with each ticket's status and dates as Jira has them now. An ended one keeps no date."""
-    now_at = {r: standing[r] for r in item["refs"] if is_ticket(r) and r in standing}
-    told = {r: {name: getattr(t, name) if t.state == OPEN else "" for name in DATES.values()} for r, t in now_at.items()}
-    return {**item, "statuses": {**item.get("statuses", {}), **{r: t.status for r, t in now_at.items()}},
-            **_dates(item, told)}
+def told_now(ticket):
+    """What an item shows of a ticket. One that ended or is no longer the user's keeps no date."""
+    return {"status": ticket.status, **{name: getattr(ticket, name) if ticket.state == OPEN else "" for name in DATES.values()}}
+
+
+def _restated(item, told):
+    """The item with each ticket's status and dates as in `told`, {ref: `told_now`}; one missing there keeps its own."""
+    mine = {r: told[r] for r in item["refs"] if r in told}
+    return {**item, "statuses": {**item.get("statuses", {}), **{r: row["status"] for r, row in mine.items()}},
+            **_dates(item, mine)}
 
 
 def _last_asked(channel, name, of_kind, unread, now):

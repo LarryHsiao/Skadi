@@ -510,6 +510,37 @@ class TicketTest(DraftCase):
         filed = self.filed()["items"][0]
         self.assertEqual(({"jira:AB-1": near}, {"jira:AB-1": near}, {}), (filed["releases"], filed["sprints"], filed["dues"]))
 
+    def rewritten(self, **answers):
+        """The list's one item, kept by a second run in which Jira answers so."""
+        due = f"{datetime.now().date() + timedelta(days=3)}"
+        self.recorded("search", {"issues": [self.issue("AB-1", due=due)]})
+        self.ready("work")
+        self.ulmo("gather")
+        self.ulmo("write", draft=self.draft(refs=["j1"]))
+        for name, held in answers.items():
+            self.recorded(name.replace("__", "-"), held)
+        self.ulmo("gather")
+        ran = self.ulmo("write", draft=self.draft(number=1, refs=[]))
+        self.assertEqual("", ran.stderr)
+        return due, self.filed()["items"][0]
+
+    def test_one_given_to_someone_else_loses_its_date_at_the_next_run(self):
+        _, held = self.rewritten(search={"issues": []}, issue__AB__1=self.issue("AB-1", "new", assignee="ann", due="2027-01-05"))
+        self.assertEqual(({}, {"jira:AB-1": "new status"}), (held["dues"], held["statuses"]))
+        self.assertIn("no longer assigned to you", self.evidence())
+
+    def test_one_the_search_leaves_out_takes_its_date_from_its_own_answer(self):
+        _, held = self.rewritten(search={"issues": []}, issue__AB__1=self.issue("AB-1", due="2027-01-05"))
+        self.assertEqual({"jira:AB-1": "2027-01-05"}, held["dues"])
+
+    def test_with_no_answer_it_keeps_what_it_had(self):
+        due, held = self.rewritten(search={"issues": []})
+        self.assertEqual(({"jira:AB-1": due}, {"jira:AB-1": "indeterminate status"}), (held["dues"], held["statuses"]))
+
+    def test_an_idle_one_left_to_the_foot_takes_its_date_too(self):
+        _, held = self.rewritten(search={"issues": [self.issue("AB-1", idle_days=40)]})
+        self.assertEqual({}, held["dues"])
+
     def test_an_idle_ticket_goes_to_the_foot_unless_live_work_names_it(self):
         self.recorded("search", {"issues": [self.issue("AB-1", idle_days=31), self.issue("AB-2", idle_days=31)]})
         self.pull_naming("AB-1")

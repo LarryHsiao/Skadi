@@ -168,7 +168,7 @@ Tickets are read through `~/.claude/hooks/halbarad-jira.sh` with the login `/hal
 
 Teams is read only when `/ulmo` runs: the messages of the last 14 days that name the user, and those already on the list however old. A private chat rarely names anyone, so what is asked there is not listed. An answered message closes an item that rests on messages alone; beside a worklog entry it is marked 可能已收尾, and beside a branch, a pull request or a ticket it waits for those to end. The text stays in `~/.skadi/ulmo/` on this machine. When Teams was not read, the chat says so, and so does the board once the list holds a message.
 
-While the board's server runs, it calls `~/.claude/hooks/ulmo.py refresh` every 15 minutes, with no model. That asks how each pull request and ticket on the list stands, and takes over each ticket's status and dates:
+While the board's server runs, it calls `~/.claude/hooks/ulmo.py refresh` every 15 minutes, with no model. That asks how each pull request and ticket on the list stands, and takes over each ticket's status and dates, as `write` does from what the gather heard:
 
 - **All of an item's pull requests are merged or closed, and all its tickets finished or no longer the user's** — the item moves to done, saying which.
 - **Only the pull requests, or only the tickets, are known to have ended** — it stays, marked 可能已收尾. So does an item whose ticket was deleted, once its pull request has ended: that ticket never answers.
