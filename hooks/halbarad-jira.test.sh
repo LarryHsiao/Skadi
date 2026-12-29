@@ -232,6 +232,29 @@ expected_cjk="0/PSG-9/管理者重新查詢"
 check "a CJK summary prints whole under a cp1252 console" "$expected_cjk" \
   "$rc15/$(jq -r '"\(.tickets[0].key)/\(.tickets[0].summary)"' <<<"$out15" 2>/dev/null)"
 
+# open / standing — /ulmo's two reads: no cursor moves, no list is kept.
+FX16="$(mktemp -d)"
+echo "{\"accountId\":\"$ME\"}" >"$FX16/myself.json"
+ticket16() { # ticket16 <key> <status category> <assignee>
+  echo "{\"key\":\"$1\",\"fields\":{\"summary\":\"s\",\"status\":{\"name\":\"S\",\"statusCategory\":{\"key\":\"$2\"}},\"assignee\":{\"accountId\":\"$3\"},\"updated\":\"$NOW\"}}"
+}
+echo "{\"issues\":[$(ticket16 PSG-1 new "$ME")]}" >"$FX16/search.json"
+ticket16 PSG-2 done "$VIV" >"$FX16/issue-PSG-2.json"
+read16() { HALBARAD_CURSOR_FILE="$FX16/none/cursor.md" HALBARAD_JIRA_FIXTURE_DIR="$FX16" bash "$TOOL" "$@" 2>/dev/null; }
+check "a ticket's due date is told, and none is empty" '["",true]' \
+  "$(read16 open | jq -c '[.tickets[0].due, (.tickets[0] | has("due"))]')"
+shape16='[[.tickets[] | [.key, .category, .assigned]], .unread]'
+expected_open='[[["PSG-1","new",true]],[]]'
+check "open lists the user's unfinished tickets" "$expected_open" "$(read16 open | jq -c "$shape16")"
+expected_standing='[[["PSG-2","done",false]],["PSG-9"]]'
+check "standing tells of each key and names the one with no answer" "$expected_standing" "$(read16 standing PSG-2 PSG-9 | jq -c "$shape16")"
+check "neither leaves a cursor behind" "absent" "$([[ -e "$FX16/none" ]] && echo present || echo absent)"
+rcs16="$(for args in "standing" "open PSG-1" "standing ../x"; do read16 $args >/dev/null; printf '%s' $?; done)"
+check "a missing, needless or malformed key is refused" "111" "$rcs16"
+echo "HTTP 500" >"$FX16/fail"
+check "a failure says why" 'error/HTTP 500' "$(read16 open | jq -r '"\(.status)/\(.reason)"')"
+rm -rf "$FX16"
+
 echo
 echo "$pass passed, $fail failed"
 [[ $fail -eq 0 ]]

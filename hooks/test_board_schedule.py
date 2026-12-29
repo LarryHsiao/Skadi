@@ -95,10 +95,12 @@ class ParseJobsTest(HooksDirCase):
 
 
 class LoadJobsTest(HooksDirCase):
-    def test_no_file_gives_the_default_ci_job(self):
+    def test_no_file_gives_the_default_jobs(self):
         self.script("board-ci.py")
+        self.script("ulmo.py")
         jobs, errors = board_schedule.load_jobs(self.board, self.hooks)
-        self.assertEqual((["ci"], 300, []), ([j.name for j in jobs], jobs[0].every_s, errors))
+        expected = [("ci", (), 300), ("ulmo", ("refresh",), 900)]
+        self.assertEqual((expected, []), ([(j.name, j.args, j.every_s) for j in jobs], errors))
 
     def test_a_file_replaces_the_default(self):
         self.script("board-ci.py")
@@ -109,10 +111,11 @@ class LoadJobsTest(HooksDirCase):
         self.assertEqual((["mrs"], []), ([j.name for j in jobs], errors))
 
     def test_a_file_that_is_not_utf8_reports_and_falls_back_instead_of_raising(self):
+        self.script("ulmo.py")
         self.script("board-ci.py")
         (self.board / "schedule.json").write_bytes(b'{"jobs": [] } \xff\xfe')
         jobs, errors = board_schedule.load_jobs(self.board, self.hooks)
-        self.assertEqual((["ci"], 1), ([j.name for j in jobs], len(errors)))
+        self.assertEqual((["ci", "ulmo"], 1), ([j.name for j in jobs], len(errors)))
 
     def test_an_explicit_empty_list_is_respected_as_no_jobs(self):
         self.script("board-ci.py")
@@ -120,10 +123,11 @@ class LoadJobsTest(HooksDirCase):
         self.assertEqual(([], []), board_schedule.load_jobs(self.board, self.hooks))
 
     def test_a_broken_file_reports_and_falls_back_to_the_default(self):
+        self.script("ulmo.py")
         self.script("board-ci.py")
         self.write_schedule("{nope")
         jobs, errors = board_schedule.load_jobs(self.board, self.hooks)
-        self.assertEqual((["ci"], 1), ([j.name for j in jobs], len(errors)))
+        self.assertEqual((["ci", "ulmo"], 1), ([j.name for j in jobs], len(errors)))
 
 
 class DueTest(unittest.TestCase):

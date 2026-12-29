@@ -339,7 +339,7 @@ A separate repo — never Minerva, never a project's own tree — records activi
 
 The boundary a location gate would draw is the wrong trade. A mislabelled entry is a debt on a schedule — re-file it and it is settled. An entry never written is not a debt at all; it is a hole, and the hours in it are gone.
 
-**Locating the repo.** Read `~/.skadi/worklog-repo.md` for this machine's pointer, the same shape as `~/.skadi/memory-repo.md` above. If it does not exist, the feature is simply not configured on this machine — the reminder hook stays silent, and no session should ask the user for a path or invent one. This is the hook's only silent no-op.
+**Locating the repo.** Read `~/.skadi/worklog-repo.md` for this machine's pointer, the same shape as `~/.skadi/memory-repo.md` above. If it does not exist, the feature is simply not configured on this machine — the reminder hook stays silent, and no session should ask the user for a path or invent one. This is the hook's only silent no-op. The one exception is `/ulmo`, which reads the worklog as its source: it asks once for the path and records it.
 
 **Two fields per entry**, carried on a `[<category>] <project>` header line:
 

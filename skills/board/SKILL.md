@@ -111,6 +111,15 @@ the growth line.
 (WAU/MAU), copies the rendered dashboard in as the tile's Enter door, and writes
 `growth.json`. Only metis has a GA4 → BigQuery export today.
 
+## The left list
+
+When `/ulmo` has filed a list, the page opens a left column, 手上的事, from
+`todo-work.json` and `todo-personal.json`: what is in hand, half done, waiting,
+could come next, and done in the last 7 days. A click on an item shows its
+detail on the right, or beneath it on a narrow screen. The column only shows;
+`/ulmo` is its one writer, by hand and, for pull requests and tickets that have ended, every
+15 minutes through this server. With no such file the page keeps its full width.
+
 ## The Attention band
 
 Sits above the ticket bento — a band answering "what awaits me" outside the
@@ -232,9 +241,10 @@ interactively, or don't pass the flag.
   within a poll (~8 s). It does **not** poll Jira or BigQuery — fresh numbers are a
   pull: run `add`/`refresh`. A scheduled `refresh` (via `/loop` or cron) closes
   that gap when wanted. The Stability tile is a further exception — see above.
-- **The server keeps CI current on its own.** While it runs, the board server
-  executes `board-ci.py` every five minutes (the default `ci` job) and the page
-  picks the file up within a poll. More writers can join: list them in
+- **The server keeps CI and the left list's pull requests and tickets current on its own.**
+  While it runs, the board server executes `board-ci.py` every five minutes and
+  `ulmo.py refresh` every fifteen (the default `ci` and `ulmo` jobs), and the page
+  picks the files up within a poll. A `schedule.json` replaces both. More writers can join: list them in
   `~/.skadi/board/schedule.json` as `{"jobs": [{"name", "script", "args",
   "every_s", "timeout_s"}]}`, where `script` is a bare `.py` or `.sh` name in the
   hooks folder (`board.sh` with `args` covers `attention mrs`, and the like).

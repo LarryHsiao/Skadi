@@ -3,6 +3,8 @@
 
     halbarad-jira.sh                  print the delta as JSON, advance the cursor
     halbarad-jira.sh window <hours>   print the delta over the last <hours>, touching no state
+    halbarad-jira.sh open             print the user's unfinished tickets, touching no state
+    halbarad-jira.sh standing <KEY>…  print how the named tickets stand, touching no state
     halbarad-jira.sh cursor get <s>   print source <s>'s cursor (empty if unset)
     halbarad-jira.sh cursor set <s> <iso>
     halbarad-jira.sh last put <s>     keep stdin as <s>'s list from the latest brief
@@ -35,6 +37,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 EXIT_NOT_CONFIGURED = 2
@@ -43,9 +46,14 @@ FIRST_RUN_WINDOW = timedelta(hours=24)
 JQL_SLACK_MINUTES = 2
 PAGE_SIZE = 100
 MAX_PAGES = 5
+MAX_PARALLEL_CALLS = 8
 QUOTE_LIMIT = 200
 HTTP_TIMEOUT_SECONDS = 30
 DONE_CATEGORY = "done"
+OPEN_JQL = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
+TICKET_FIELDS = "summary,status,assignee,updated,duedate,fixVersions"
+SPRINT_KIND = "com.pyxis.greenhopper.jira:gh-sprint"  # the field's number differs from site to site, this does not
+KEY_RE = re.compile(r"[A-Z][A-Z0-9_]*-\d+")
 SOURCE_LINE = re.compile(r"^(\w+):\s*(\S+)\s*$")
 
 
@@ -119,9 +127,14 @@ def fetch_fixture(fixture_dir, path):
             raise JiraFailure(handle.read().strip())
     if path.endswith("/comment"):
         name = "comments-" + path.split("/")[-2] + ".json"
+    elif path.startswith("/rest/api/3/issue/"):
+        name = "issue-" + path.split("/")[-1] + ".json"
     else:
         name = {"/rest/api/3/myself": "myself.json", "/rest/api/3/status": "status.json",
+                "/rest/api/3/field": "field.json",
                 "/rest/api/3/search/jql": "search.json"}[path]
+    if name.startswith(("issue-", "field")) and not os.path.exists(os.path.join(fixture_dir, name)):
+        raise JiraFailure("HTTP 404")
     with open(os.path.join(fixture_dir, name), encoding="utf-8") as handle:
         return json.load(handle)
 
@@ -130,10 +143,14 @@ def search_candidates(now, since):
     minutes = math.ceil((now - since).total_seconds() / 60) + JQL_SLACK_MINUTES
     jql = (f"updated >= -{minutes}m AND (assignee = currentUser() "
            "OR reporter = currentUser() OR comment ~ currentUser()) ORDER BY updated DESC")
+    return search(jql, "summary,status,assignee,reporter,updated", expand="changelog")
+
+
+def search(jql, fields, **extra):
+    """Every issue the query finds, up to MAX_PAGES pages."""
     issues, token = [], None
     for _ in range(MAX_PAGES):
-        params = {"jql": jql, "fields": "summary,status,assignee,reporter,updated",
-                  "expand": "changelog", "maxResults": PAGE_SIZE}
+        params = {"jql": jql, "fields": fields, "maxResults": PAGE_SIZE, **extra}
         if token:
             params["nextPageToken"] = token
         page = fetch("/rest/api/3/search/jql", params)
@@ -301,6 +318,83 @@ def run_window(args):
     return 0
 
 
+def sprint_field():
+    """The id of the site's sprint field, or "" when it has none, or None when it does not say: only the sprint is lost then."""
+    try:
+        fields = fetch("/rest/api/3/field")
+    except JiraFailure:
+        return None
+    return next((f["id"] for f in fields if (f.get("schema") or {}).get("custom") == SPRINT_KIND), "")
+
+
+def release_date(versions):
+    """The earliest date among the releases still to come out, or ""."""
+    return min((v["releaseDate"] for v in versions or []
+                if v.get("releaseDate") and not v.get("released") and not v.get("archived")), default="")
+
+
+def sprint_end(sprints):
+    """The local date the running sprint ends on, or "", also when the answer cannot be read."""
+    try:
+        ends = [parse_ts(s["endDate"]) for s in sprints or []
+                if isinstance(s, dict) and str(s.get("state")).lower() == "active" and s.get("endDate")]
+    except (TypeError, ValueError):
+        return ""
+    return f"{min(ends).astimezone():%Y-%m-%d}" if ends else ""
+
+
+def ticket_row(key, issue, me, sprint):
+    """`sprint` is what `sprint_field` gave. A release's date stands in only for a missing due date."""
+    fields = issue["fields"]
+    due = fields.get("duedate") or ""
+    return {"key": key, "summary": fields["summary"], "status": fields["status"]["name"],
+            "category": fields["status"]["statusCategory"]["key"], "updated": fields["updated"],
+            "due": due, "release": "" if due else release_date(fields.get("fixVersions")),
+            "sprint": None if sprint is None else sprint_end(fields.get(sprint)),
+            "assigned": (fields.get("assignee") or {}).get("accountId") == me}
+
+
+def open_rows():
+    me = fetch("/rest/api/3/myself")["accountId"]
+    sprint = sprint_field()
+    return [ticket_row(issue["key"], issue, me, sprint) for issue in search(OPEN_JQL, ticket_fields(sprint))], []
+
+
+def ticket_fields(sprint):
+    return f"{TICKET_FIELDS},{sprint}" if sprint else TICKET_FIELDS
+
+
+def standing_rows(keys):
+    """(rows, the keys that did not answer). A row keeps the key it was asked by, since a
+    ticket moved to another project answers under its new one."""
+    me = fetch("/rest/api/3/myself")["accountId"]
+    sprint = sprint_field()
+
+    def row_or_none(key):
+        try:
+            return ticket_row(key, fetch(f"/rest/api/3/issue/{key}", {"fields": ticket_fields(sprint)}), me, sprint)
+        except JiraFailure:
+            return None
+
+    with ThreadPoolExecutor(MAX_PARALLEL_CALLS) as pool:
+        rows = list(pool.map(row_or_none, keys))
+    return [row for row in rows if row], [key for key, row in zip(keys, rows) if not row]
+
+
+def run_tickets(verb, keys):
+    if (verb == "standing") != bool(keys) or not all(KEY_RE.fullmatch(key) for key in keys):
+        print("usage: open | standing <KEY>…", file=sys.stderr)
+        return 1
+    try:
+        rows, unread = standing_rows(keys) if keys else open_rows()
+    except JiraFailure as failure:
+        return report_failure(str(failure))
+    except (KeyError, TypeError, ValueError) as error:
+        return report_failure(f"unexpected answer ({type(error).__name__}: {error})")
+    print(json.dumps({"source": "jira", "status": "ok", "tickets": rows, "unread": unread}, ensure_ascii=False))
+    return 0
+
+
 def run_cursor(cursor_path, args):
     if len(args) == 2 and args[0] == "get":
         print(read_cursors(cursor_path).get(args[1], ""))
@@ -336,6 +430,8 @@ def main(argv):
     sys.stdout.reconfigure(encoding="utf-8")
     if argv[:1] == ["window"]:
         return run_window(argv[1:])
+    if argv[:1] in (["open"], ["standing"]):
+        return run_tickets(argv[0], argv[1:])
     cursor_path = os.environ.get("HALBARAD_CURSOR_FILE")
     if not cursor_path:
         print("halbarad-jira: HALBARAD_CURSOR_FILE is not set", file=sys.stderr)
@@ -345,7 +441,7 @@ def main(argv):
     if argv[:1] == ["last"]:
         return run_last(cursor_path, argv[1:])
     if argv:
-        print("usage: halbarad-jira.sh [window <hours> | cursor get|set … | last get|put …]", file=sys.stderr)
+        print("usage: halbarad-jira.sh [window <hours> | open | standing <KEY>… | cursor get|set … | last get|put …]", file=sys.stderr)
         return 1
     return run_delta(cursor_path)
 

@@ -123,7 +123,7 @@ are fixed so the URLs never drift.
 
 | Window | Call | Port | What it shows |
 |---|---|---|---|
-| Situation board | `/board` | 10000 | Tickets in progress, growth, stability, the attention band — and the handbook at `/handbook/` |
+| Situation board | `/board` | 10000 | Tickets in progress, growth, stability, the attention band, and the `/ulmo` list of work in hand — and the handbook at `/handbook/` |
 | Henneth | `/henneth` | 10001 | The gallery of rendered artifacts — wireframes, dashboards, previews |
 | Plan mirror | `/galadriel` | 10002 | The project's `docs/plans/` concepts with their step progress |
 | Handbook | `./handbook.sh` | rides the board | The chapters below |
@@ -188,7 +188,11 @@ count, which hands each `*-reminder.sh` hook to `bash`; check it there with
 reads `gh` / `glab` output as UTF-8 for Windows' sake, and that path is unrun
 there too; check it with `python hooks/test_pr_review_collect.py`. Nor has
 `hooks/orthanc-folder.py` run there; check it with
-`python hooks/test_orthanc_folder.py`.
+`python hooks/test_orthanc_folder.py`. `/ulmo` has run on Linux only; check it
+on macOS or Windows with `python3 hooks/test_ulmo.py`,
+`python3 hooks/test_ulmo_git.py` and `python3 hooks/test_ulmo_chores.py`. Its GitLab
+and Jira halves have met recorded answers only, and its Teams half made-up readings. `hooks/send-guard.py` has not run on Windows;
+check it with `python hooks/test_send_guard.py`.
 
 ## Machine-local state
 

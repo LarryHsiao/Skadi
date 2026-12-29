@@ -144,6 +144,7 @@
       "Bash(~/.claude/hooks/amon-din-github.sh:*)",
       "Bash(~/.claude/hooks/skadi-worktree.sh:*)",
       "Bash(~/.claude/hooks/tidy-scan.sh:*)",
+      "Bash(~/.claude/hooks/ulmo.py:*)",
       "Bash(~/.claude/hooks/feanor-shot.sh:*)",
       "Bash(~/.claude/hooks/feanor-flutter-shot.sh:*)",
       "Bash(~/.claude/hooks/feanor-sample-color.sh:*)",
@@ -261,6 +262,15 @@
           {
             "type": "command",
             "command": "~/.claude/hooks/company-account-guard.py"
+          }
+        ]
+      },
+      {
+        "matcher": "^mcp__.*__(teams_(send|reply|create_chat)|outlook_(send|forward|respond|set_vacation|(create|update|delete)_event))",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/.claude/hooks/send-guard.py"
           }
         ]
       },
