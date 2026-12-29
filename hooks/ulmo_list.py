@@ -23,6 +23,7 @@ DONE_KEPT = timedelta(days=7)
 TEXT_LIMITS = {"title": 40, "why": 60, "next": 100}
 DONE_WHY_LIMIT = 20
 DUE_SOON = 7  # days
+DATES = {"dues": "due", "releases": "release", "sprints": "sprint"}  # kind of date in an item: its name in the evidence and in a Ticket
 NOW, HALF, WAIT, NEXT, STALE = "now", "half", "wait", "next", "stale"
 GROUPS = (NOW, HALF, WAIT, NEXT, STALE)
 SIZES = ("小", "中", "大")
@@ -150,6 +151,11 @@ def _routine_item(row, old, number, now):
 def days_left(due, now):
     """Whole days until the date `due`, by this machine's clock; negative once it is past."""
     return (date.fromisoformat(due) - now.astimezone().date()).days
+
+
+def deadlines(dates):
+    """Every due and release date. A sprint's end is only shown, so it is none of them."""
+    return [*dates.get("dues", {}).values(), *dates.get("releases", {}).values()]
 
 
 def keeps_in_view(due, now):
@@ -307,8 +313,8 @@ def _item(raw, evidence, old, number, now):
     at = max([e["at"] for e in cited] + ([old["at"]] if old else []))
     group = NOW if any(e["moving"] for e in cited) else raw["group"]
     refs = fresh_refs + [r for r in old_refs if r not in fresh_refs]
-    dues = {**(old or {}).get("dues", {}), **{e["ref"]: e["due"] for e in cited if "due" in e}}
-    idle = at < stamp(now - STALE_AFTER) and not any(keeps_in_view(due, now) for due in dues.values())
+    dates = _dates(old or {}, {e["ref"]: e for e in cited})
+    idle = at < stamp(now - STALE_AFTER) and not any(keeps_in_view(on, now) for on in deadlines(dates))
     answered = {r: how for r, how in (old or {}).get("answered", {}).items() if r not in fresh_refs}
     return {
         "number": number,
@@ -321,8 +327,17 @@ def _item(raw, evidence, old, number, now):
         "refs": refs,
         "answered": answered,
         "statuses": {**(old or {}).get("statuses", {}), **{e["ref"]: e["status"] for e in cited if "status" in e}},
-        "dues": {r: due for r, due in dues.items() if due},
+        **dates,
     }
+
+
+def _dates(item, told):
+    """The item's dates by kind, each source in `told`, {ref: {name: date or ""}}, replacing what the item held of it."""
+    dates = {}
+    for kind, name in DATES.items():
+        held = {**item.get(kind, {}), **{r: row[name] for r, row in told.items() if name in row}}
+        dates[kind] = {r: on for r, on in held.items() if on}
+    return dates
 
 
 def _maybe_answered(refs, answered, spoken):
@@ -396,11 +411,11 @@ def _not_looked_at(item, pulls):
 
 
 def _restated(item, standing):
-    """The item with each ticket's status and due date as Jira has them now. An ended one is due no more."""
+    """The item with each ticket's status and dates as Jira has them now. An ended one keeps no date."""
     now_at = {r: standing[r] for r in item["refs"] if is_ticket(r) and r in standing}
-    dues = {**item.get("dues", {}), **{r: t.due if t.state == OPEN else "" for r, t in now_at.items()}}
+    told = {r: {name: getattr(t, name) if t.state == OPEN else "" for name in DATES.values()} for r, t in now_at.items()}
     return {**item, "statuses": {**item.get("statuses", {}), **{r: t.status for r, t in now_at.items()}},
-            "dues": {r: due for r, due in dues.items() if due}}
+            **_dates(item, told)}
 
 
 def _last_asked(channel, name, of_kind, unread, now):
@@ -435,7 +450,7 @@ def _recent(done, now):
 def _ranked(now):
     """The sorting key: within a group, what is past its date or due within the week, the earliest first, then by `_rank`."""
     def key(item):
-        due = min(item.get("dues", {}).values(), default="")
+        due = min(deadlines(item), default="")
         pressing = bool(due) and days_left(due, now) <= DUE_SOON
         group, *rest = _rank(item)
         return group, not pressing, due if pressing else "", *rest

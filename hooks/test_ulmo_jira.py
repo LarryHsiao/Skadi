@@ -4,6 +4,7 @@
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -45,6 +46,48 @@ class OpenTest(JiraCase):
         dated["fields"]["duedate"] = "2027-01-05"
         self.answers(search={"issues": [dated, issue("AB-2")]})
         self.assertEqual(["2027-01-05", ""], [t.due for t in ulmo_jira.open_tickets().tickets])
+
+    def dated(self, **fields):
+        held = issue("AB-1")
+        held["fields"].update(fields)
+        self.answers(search={"issues": [held]})
+        return ulmo_jira.open_tickets().tickets[0]
+
+    def test_the_release_is_the_earliest_still_to_come_out(self):
+        versions = [{"releaseDate": "2027-01-02", "released": True}, {"releaseDate": "2027-01-03", "released": False, "archived": True},
+                    {"name": "no date", "released": False}, {"releaseDate": "2027-02-20", "released": False},
+                    {"releaseDate": "2027-01-20", "released": False}]
+        self.assertEqual("2027-01-20", self.dated(fixVersions=versions).release)
+        self.assertEqual("", self.dated(fixVersions=versions[:3]).release)
+
+    def test_a_due_date_of_its_own_leaves_the_release_out(self):
+        ticket = self.dated(duedate="2027-03-01", fixVersions=[{"releaseDate": "2027-01-20", "released": False}])
+        self.assertEqual(("2027-03-01", ""), (ticket.due, ticket.release))
+
+    def test_only_the_running_sprint_tells_its_end(self):
+        self.answers(field=[{"id": "duedate"}, {"id": "customfield_7", "schema": {"custom": "com.pyxis.greenhopper.jira:gh-sprint"}}])
+        sprints = [{"state": "closed", "endDate": "2026-12-20T12:00:00.000Z"}, {"state": "active", "endDate": "2027-01-09T12:00:00.000Z"},
+                   {"state": "future", "endDate": "2027-01-23T12:00:00.000Z"}, {"state": "future"}]
+        self.assertEqual("2027-01-09", self.dated(customfield_7=sprints).sprint)
+        self.assertEqual(["", ""], [self.dated(customfield_7=held).sprint for held in (None, sprints[2:])])
+
+    def test_a_sprint_that_cannot_be_read_costs_only_the_sprint(self):
+        self.answers(field=[{"id": "customfield_7", "schema": {"custom": "com.pyxis.greenhopper.jira:gh-sprint"}}])
+        for held in ([{"state": "active", "endDate": "soon"}], ["Sprint[state=ACTIVE,endDate=2027-01-09]"]):
+            ticket = self.dated(duedate="2027-03-01", customfield_7=held)
+            self.assertEqual(("2027-03-01", ""), (ticket.due, ticket.sprint))
+
+    @unittest.skipUnless(hasattr(time, "tzset"), "a test cannot set the time zone here")
+    def test_a_sprint_ends_on_the_day_of_this_machines_clock(self):
+        self.answers(field=[{"id": "customfield_7", "schema": {"custom": "com.pyxis.greenhopper.jira:gh-sprint"}}])
+        with mock.patch.dict(os.environ, {"TZ": "Asia/Taipei"}):
+            self.assertEqual("2027-01-10", self.dated(customfield_7=[{"state": "active", "endDate": "2027-01-09T16:00:00.000Z"}]).sprint)
+
+    def test_with_no_sprint_field_to_be_found_the_rest_stands(self):
+        ticket = self.dated(duedate="2027-03-01", customfield_7=[{"state": "active", "endDate": "2027-01-09T12:00:00.000Z"}])
+        self.assertEqual(("2027-03-01", ""), (ticket.due, ticket.sprint))
+        self.answers(field=[{"id": "customfield_7", "schema": {"custom": "other"}}])
+        self.assertEqual(("2027-03-01", ""), (self.dated(duedate="2027-03-01").due, ulmo_jira.open_tickets().tickets[0].sprint))
 
     def test_a_failure_is_unread_with_its_reason(self):
         (Path(self.tmp.name) / "fail").write_text("HTTP 401", encoding="utf-8")

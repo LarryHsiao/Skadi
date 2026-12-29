@@ -955,22 +955,38 @@
 
       const TODO_DUE_SOON = 7; // days, as DUE_SOON in ulmo_list.py
 
-      // The earliest date a matter carries, "" for none, and the days left until it by this reader's clock.
-      const todoDue = (i) => Object.values(i.dues ?? {}).sort()[0] ?? "";
+      // The earliest date among some sources, "" for none.
+      const todoEarliest = (held) => Object.values(held ?? {}).sort()[0] ?? "";
+
+      // The earliest due or release date a matter carries, "" for none. A sprint's end is only shown.
+      const todoDue = (i) => todoEarliest([todoEarliest(i.dues), todoEarliest(i.releases)].filter(Boolean));
+
+      // The days left until a date, by this reader's clock.
       function todoDaysLeft(due, now) {
         const [year, month, day] = due.split("-").map(Number);
         const today = new Date(now);
         return Math.round((Date.UTC(year, month - 1, day) - Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) / 86400000);
       }
 
+      function todoDate(on, now) {
+        const [year, month, day] = on.split("-").map(Number);
+        return `${year === new Date(now).getFullYear() ? "" : `${year}/`}${month}/${day}`;
+      }
+
       function todoDueHtml(i, now) {
         const due = todoDue(i);
         if (!due) return "";
         const left = todoDaysLeft(due, now);
-        const [year, month, day] = due.split("-").map(Number);
-        const date = `${year === new Date(now).getFullYear() ? "" : `${year}/`}${month}/${day}`;
-        const told = left > 0 ? `${date} 到期` : left === 0 ? "今天到期" : `已過期 ${(-left).toLocaleString("en-US")} 天`;
-        return `<span${left <= TODO_DUE_SOON ? ' class="due"' : ""}>${told}</span>`;
+        const past = `${(-left).toLocaleString("en-US")} 天`;
+        const [ahead, today, gone] = due === todoEarliest(i.dues)
+          ? [`${todoDate(due, now)} 到期`, "今天到期", `已過期 ${past}`]
+          : [`${todoDate(due, now)} release`, "今天 release", `release 已過 ${past}`];
+        return `<span${left <= TODO_DUE_SOON ? ' class="due"' : ""}>${left > 0 ? ahead : left === 0 ? today : gone}</span>`;
+      }
+
+      function todoSprintHtml(i, now) {
+        const end = todoEarliest(i.sprints);
+        return end ? `<span>sprint 到 ${todoDate(end, now)}</span>` : "";
       }
 
       // Same order as ulmo_list.py's _ranked, since two sorted files are joined here.
@@ -1008,7 +1024,7 @@
       function todoMeta(i, now) {
         const maybe = i.maybe_done ? `<span class="maybe">可能已收尾</span>` : "";
         const told = Object.entries(i.statuses ?? {}).map(([ref, status]) => `<span>${esc(`${ref.replace(/^jira:/, "").replace(/^teams:.*/, "Teams").replace(/^chore:.*/, "雜事")} ${status}`)}</span>`);
-        return `<span class="tdmeta">${todoDueHtml(i, now)}${[...new Set(told)].join("")}<span>${esc(i.size)}</span><span>${esc(TODO_CATEGORIES[i.category])}</span><span>放 ${todoIdle(i.at, now)}</span><span>球：${esc(i.ball)}</span>${maybe}</span>`;
+        return `<span class="tdmeta">${todoDueHtml(i, now)}${todoSprintHtml(i, now)}${[...new Set(told)].join("")}<span>${esc(i.size)}</span><span>${esc(TODO_CATEGORIES[i.category])}</span><span>放 ${todoIdle(i.at, now)}</span><span>球：${esc(i.ball)}</span>${maybe}</span>`;
       }
 
       function todoDetailHtml(i, now) {

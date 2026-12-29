@@ -477,8 +477,8 @@ class ChoreTest(ListCase):
 
 
 class DueTest(ListCase):
-    def ticket(self, number, due, **changes):
-        return {**proof(f"jira:A-{number}", "work", must=True, **changes), "status": "s", "due": due, "with": []}
+    def ticket(self, number, due, release="", sprint="", **changes):
+        return {**proof(f"jira:A-{number}", "work", must=True, **changes), "status": "s", "due": due, "release": release, "sprint": sprint, "with": []}
 
     def titles(self, *evidence):
         """Titles as sorted, each item named by the place it had in the draft."""
@@ -502,6 +502,20 @@ class DueTest(ListCase):
         self.titles(self.ticket(1, day(3)))
         self.run_once([item(number=1, refs=["j1"])], {"j1": self.ticket(1, "")})
         self.assertEqual({}, self.items("work")[0]["dues"])
+
+    def test_a_release_presses_as_a_due_date_does_and_a_sprint_never(self):
+        tickets = [self.ticket(1, "", sprint=day(1)), self.ticket(2, day(5)), self.ticket(3, "", release=day(3)), self.ticket(4, "", release=day(8))]
+        self.assertEqual(["j3", "j2", "j1", "j4"], self.titles(*tickets))
+
+    def test_idle_work_with_a_release_near_is_not_in_the_foot_but_with_a_sprint_alone_is(self):
+        self.titles(self.ticket(1, "", release=day(3), age_days=40), self.ticket(2, "", sprint=day(3), age_days=40))
+        self.assertEqual({"j1": "half", "j2": "stale"}, {i["title"]: i["group"] for i in self.items("work")})
+
+    def test_the_timer_takes_over_the_release_and_the_sprint(self):
+        self.run_once([item(refs=["j1", "j2"])], {f"j{n}": self.ticket(n, "", release=day(3), sprint=day(2)) for n in (1, 2)})
+        standing = {f"jira:A-{n}": Ticket(f"jira:A-{n}", state, "s", "", NOW, "t", "", day(6), day(4)) for n, state in ((1, "open"), (2, "ended"))}
+        held = ulmo_list.settled(self.channels["work"], standing, [], NOW)["items"][0]
+        self.assertEqual(({"jira:A-1": day(6)}, {"jira:A-1": day(4)}), (held["releases"], held["sprints"]))
 
     def test_the_timer_keeps_the_date_as_jira_has_it_and_drops_an_ended_one(self):
         self.run_once([item(refs=["j1", "j2"])], {"j1": self.ticket(1, day(3)), "j2": self.ticket(2, day(1))})

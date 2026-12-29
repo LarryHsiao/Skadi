@@ -51,7 +51,8 @@ QUOTE_LIMIT = 200
 HTTP_TIMEOUT_SECONDS = 30
 DONE_CATEGORY = "done"
 OPEN_JQL = "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC"
-TICKET_FIELDS = "summary,status,assignee,updated,duedate"
+TICKET_FIELDS = "summary,status,assignee,updated,duedate,fixVersions"
+SPRINT_KIND = "com.pyxis.greenhopper.jira:gh-sprint"  # the field's number differs from site to site, this does not
 KEY_RE = re.compile(r"[A-Z][A-Z0-9_]*-\d+")
 SOURCE_LINE = re.compile(r"^(\w+):\s*(\S+)\s*$")
 
@@ -128,11 +129,12 @@ def fetch_fixture(fixture_dir, path):
         name = "comments-" + path.split("/")[-2] + ".json"
     elif path.startswith("/rest/api/3/issue/"):
         name = "issue-" + path.split("/")[-1] + ".json"
-        if not os.path.exists(os.path.join(fixture_dir, name)):
-            raise JiraFailure("HTTP 404")
     else:
         name = {"/rest/api/3/myself": "myself.json", "/rest/api/3/status": "status.json",
+                "/rest/api/3/field": "field.json",
                 "/rest/api/3/search/jql": "search.json"}[path]
+    if name.startswith(("issue-", "field")) and not os.path.exists(os.path.join(fixture_dir, name)):
+        raise JiraFailure("HTTP 404")
     with open(os.path.join(fixture_dir, name), encoding="utf-8") as handle:
         return json.load(handle)
 
@@ -316,27 +318,61 @@ def run_window(args):
     return 0
 
 
-def ticket_row(key, issue, me):
+def sprint_field():
+    """The id of the site's sprint field, or "" when it has none or does not say: only the sprint is lost then."""
+    try:
+        fields = fetch("/rest/api/3/field")
+    except JiraFailure:
+        return ""
+    return next((f["id"] for f in fields if (f.get("schema") or {}).get("custom") == SPRINT_KIND), "")
+
+
+def release_date(versions):
+    """The earliest date among the releases still to come out, or ""."""
+    return min((v["releaseDate"] for v in versions or []
+                if v.get("releaseDate") and not v.get("released") and not v.get("archived")), default="")
+
+
+def sprint_end(sprints):
+    """The local date the running sprint ends on, or "", also when the answer cannot be read."""
+    try:
+        ends = [parse_ts(s["endDate"]) for s in sprints or []
+                if isinstance(s, dict) and str(s.get("state")).lower() == "active" and s.get("endDate")]
+    except (TypeError, ValueError):
+        return ""
+    return f"{min(ends).astimezone():%Y-%m-%d}" if ends else ""
+
+
+def ticket_row(key, issue, me, sprint):
+    """`sprint` is the id of the site's sprint field, or "". A release's date stands in only for a missing due date."""
     fields = issue["fields"]
+    due = fields.get("duedate") or ""
     return {"key": key, "summary": fields["summary"], "status": fields["status"]["name"],
             "category": fields["status"]["statusCategory"]["key"], "updated": fields["updated"],
-            "due": fields.get("duedate") or "",
+            "due": due, "release": "" if due else release_date(fields.get("fixVersions")),
+            "sprint": sprint_end(fields.get(sprint)),
             "assigned": (fields.get("assignee") or {}).get("accountId") == me}
 
 
 def open_rows():
     me = fetch("/rest/api/3/myself")["accountId"]
-    return [ticket_row(issue["key"], issue, me) for issue in search(OPEN_JQL, TICKET_FIELDS)], []
+    sprint = sprint_field()
+    return [ticket_row(issue["key"], issue, me, sprint) for issue in search(OPEN_JQL, ticket_fields(sprint))], []
+
+
+def ticket_fields(sprint):
+    return f"{TICKET_FIELDS},{sprint}" if sprint else TICKET_FIELDS
 
 
 def standing_rows(keys):
     """(rows, the keys that did not answer). A row keeps the key it was asked by, since a
     ticket moved to another project answers under its new one."""
     me = fetch("/rest/api/3/myself")["accountId"]
+    sprint = sprint_field()
 
     def row_or_none(key):
         try:
-            return ticket_row(key, fetch(f"/rest/api/3/issue/{key}", {"fields": TICKET_FIELDS}), me)
+            return ticket_row(key, fetch(f"/rest/api/3/issue/{key}", {"fields": ticket_fields(sprint)}), me, sprint)
         except JiraFailure:
             return None
 

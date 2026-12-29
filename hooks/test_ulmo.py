@@ -497,6 +497,19 @@ class TicketTest(DraftCase):
         held = self.filed()
         self.assertEqual(({"jira:AB-1": due}, "half", ["AB-2 · about AB-2"]), (held["items"][0]["dues"], held["items"][0]["group"], held["stale"]))
 
+    def test_a_release_and_a_sprint_reach_the_evidence_and_the_board(self):
+        near = f"{datetime.now().date() + timedelta(days=3)}"
+        held = self.issue("AB-1", idle_days=40)
+        held["fields"].update(fixVersions=[{"releaseDate": near, "released": False}], customfield_7=[{"state": "active", "endDate": f"{near}T12:00:00.000Z"}])
+        self.recorded("search", {"issues": [held]})
+        self.recorded("field", [{"id": "customfield_7", "schema": {"custom": "com.pyxis.greenhopper.jira:gh-sprint"}}])
+        self.ready("work")
+        self.ulmo("gather")
+        self.assertIn(f"begun, release {near}, sprint ends {near}, last ", self.evidence())
+        self.ulmo("write", draft=self.draft(refs=["j1"]))
+        filed = self.filed()["items"][0]
+        self.assertEqual(({"jira:AB-1": near}, {"jira:AB-1": near}, {}), (filed["releases"], filed["sprints"], filed["dues"]))
+
     def test_an_idle_ticket_goes_to_the_foot_unless_live_work_names_it(self):
         self.recorded("search", {"issues": [self.issue("AB-1", idle_days=31), self.issue("AB-2", idle_days=31)]})
         self.pull_naming("AB-1")

@@ -115,6 +115,16 @@ check("a date is told as it nears, comes and passes", [[null, "2027/3/1 到期"]
   ["2027-03-01", inDays(0), inDays(-3), inDays(-1000)].map((d) => { const [mark, told] = dueTold(d); return [mark ? "due" : null, told]; }));
 check("a week off is marked, eight days are not", [true, false], [inDays(7), inDays(8)].map((d) => Boolean(dueTold(d)[0])));
 check("the earliest of several dates is told", true, html([list([item(1, { dues: { a: inDays(5), b: inDays(-2) } })])]).includes("已過期 2 天"));
+const released = (days, changes) => html([list([item(1, { releases: { a: inDays(days) }, ...changes })])]);
+check("a release is told as it nears, comes and passes", [true, true, true],
+  [released(0).includes('class="due">今天 release<'), released(-3).includes('class="due">release 已過 3 天<'), / release</.test(released(20))]);
+check("the earlier of a due date and a release is told, the due date on a tie", [true, true, true],
+  [released(2, { dues: { b: inDays(-1) } }).includes("已過期 1 天"), released(-1, { dues: { b: inDays(2) } }).includes("release 已過 1 天"),
+    released(0, { dues: { b: inDays(0) } }).includes("今天到期")]);
+const sprinting = html([list([item(1, { sprints: { a: "2027-01-23", b: "2027-01-09" } })])]);
+check("a sprint tells its end, unmarked", [true, false], [/<span>sprint 到 (2027\/)?1\/9</.test(sprinting), sprinting.includes('class="due"')]);
+check("a release sorts as a due date does and a sprint does not", [3, 2, 1],
+  todoShown([list([item(1, { size: "大", sprints: { a: inDays(1) } }), item(2), item(3, { size: "大", releases: { a: inDays(2) } })])], NOW).map((i) => i.number));
 const due = [list([item(1, { blocks: true }), item(2, { dues: { a: inDays(8) } }), item(3, { size: "大", dues: { a: inDays(6) } })]),
   list([item(4, { size: "大", dues: { a: inDays(-1) } })], { category: "work" })];
 check("past and near dates come first in their group", [4, 3, 1, 2], todoShown(due, NOW).map((i) => i.number));

@@ -409,13 +409,14 @@ def fresh_tickets(named, sources, recent, now):
     since = now - ulmo_git.STALE_AFTER
     touched = {r.ref for r in sources.git.rows if r.state != ulmo_git.STALE} | {p.ref for _, p in sources.pulls.rows if p.at >= since}
     told = " ".join([e.text for e in recent if e.category == WORK and e.at >= since] + [m.text for m in sources.teams.messages if m.at >= since])
-    return [t for t in sources.tickets.tickets if t.at >= since or ulmo_list.keeps_in_view(t.due, now) or touched & set(named[t.ref]) or t.named_in(told)]
+    return [t for t in sources.tickets.tickets if t.at >= since or ulmo_list.keeps_in_view(t.due or t.release, now) or touched & set(named[t.ref]) or t.named_in(told)]
 
 
 def ticket_evidence(tickets, named, evidence):
     short = {e["ref"]: name for name, e in evidence.items()}
     return {f"j{n}": {"ref": t.ref, "category": WORK, "at": ulmo_list.stamp(t.at), "moving": False, "must": True,
-                      "status": t.status, "due": t.due, "with": [short[r] for r in named[t.ref] if r in short]} for n, t in enumerate(tickets, 1)}
+                      "status": t.status, "due": t.due, "release": t.release, "sprint": t.sprint,
+                      "with": [short[r] for r in named[t.ref] if r in short]} for n, t in enumerate(tickets, 1)}
 
 
 def ticket_foot(ticket):
@@ -516,8 +517,8 @@ def message_line(name, message, evidence):
 def ticket_line(name, ticket, evidence):
     held = evidence[name]["with"]
     seen = f", one matter with {' '.join(held)}" if held else ""
-    due = f", due {ticket.due}" if ticket.due else ""
-    return f"{name} [{WORK}] {told_as(ticket.ref)} {ticket.status}, {ticket.stage}{due}{seen}, last {local_time(ticket.at)} | {ticket.title}"
+    dates = "".join(f", {told} {on}" for told, on in (("due", ticket.due), ("release", ticket.release), ("sprint ends", ticket.sprint)) if on)
+    return f"{name} [{WORK}] {told_as(ticket.ref)} {ticket.status}, {ticket.stage}{dates}{seen}, last {local_time(ticket.at)} | {ticket.title}"
 
 
 def open_line(item, states):
