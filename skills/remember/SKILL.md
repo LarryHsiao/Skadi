@@ -36,11 +36,17 @@ repo. No Write or Edit, no git command, no handoff send.
    stop if the path does not exist). Skip that write-access check: reading
    needs none.
 2. **Search.** Take the question's key terms (names, tools, error strings;
-   drop filler words) and Grep `$MEMORY_REPO_ROOT` case-insensitively over
-   `*.md`, excluding `.git/`, one search per term listing matching files.
-   Rank files by how many terms they hold, a term
-   in the filename or `# Title` counting above one in the body.
-3. **No match** → one line naming the terms searched and the root, and stop.
+   drop filler words). Most notes are written in English, so give each Chinese
+   term one English equivalent as well: `快取失效` → `cache invalidation`.
+   Search ticket keys, error strings, filenames, and function names only as
+   written, with no equivalent. Grep `$MEMORY_REPO_ROOT` case-insensitively
+   over `*.md`, excluding `.git/`, one search per term listing matching files;
+   a term with an equivalent is one search for either form
+   (`快取失效|cache invalidation`). Rank files by how many terms they hold, a
+   term in the filename or `# Title` counting above one in the body. A term
+   and its equivalent count once, even in a file that holds both.
+3. **No match** → one line naming the terms searched, English equivalents
+   included, and the root, and stop.
    Do not answer from general knowledge as if it came from the notes.
 4. **List** up to 5 matches, each as its path relative to the root and its
    `# Title`.
