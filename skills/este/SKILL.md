@@ -155,6 +155,27 @@ own once rendered.
   `plan.accepted`'s abandoned count. Heuristic tier for the same reason
   `plan.accepted` and `plan.bug-reported` are: the call is a model's judgment,
   cached per review so a closed transcript is never re-judged.
+- **`review.second` asks whether a FAIL got its second review.** CLAUDE.md owes
+  one mend and one second review to a Blocker. Applied is each task segment in
+  which a review filed FAIL; complied is those where another round began after
+  the mend, whatever that round found.
+  - Reviews with no edit between them are one round (`_review_rounds`), so a
+    spec reviewer and a quality reviewer over one diff are not a second review.
+  - A mend counts whoever wrote it: the session, a worker subagent, or the
+    external runner.
+  - A segment that closed on FAIL with no second round is counted beneath the
+    row, not in it: it claimed no pass. Whether its checks were red is not
+    read, so look at that count when it grows.
+  - It reads low for a mend written by a shell redirect, a Blocker answered
+    with evidence and no edit, or a question from the user before the mend,
+    which splits the task in two. It reads high in a heavy task, where the next
+    step's review looks like a second round, and where a runner job briefed
+    from a file, or one that failed, stands between two reviewers of one diff.
+    A runner's FAIL is not seen.
+  - It starts at 2026-12-31. **Since the same rule, a reviewer files FAIL only
+    for a Blocker, and a second review adds a second verdict**, so
+    `review.verdict` and `review.recovered` can move with no change in conduct.
+    Do not compare them across that date.
 - **`plan.bug-reported` names each completion by its request, and its rate leans
   high.** The row asks whether a finished piece of work drew a bug report later in
   the same session, so a *high* rate is the good reading. Two things shape it.
@@ -167,6 +188,11 @@ own once rendered.
   completion it silently described stays counted clean — so the rate reads high by
   up to the unattributed count, which stands beneath the row rather than hiding
   behind the ⓘ. Both approximations hold the row in the heuristic tier.
+  - `byRounds` splits the same completions by review rounds: none, one, two or
+    more. Read it as a comparison, not a cause: a second round follows a FAIL,
+    and a heavy task is reviewed per step, so that work was harder to begin
+    with. A cell under ten prints "thin" with its counts. Codex sessions are
+    left out: their reviewers leave no transcript here.
 - **`verify.test` and `verify.lint` ask how often the code, as produced,
   cleared the check on its first submission.** One task segment yields one
   verdict, taken from the *first* readable run of the suite or the linter in

@@ -1647,6 +1647,117 @@ def _unjudged_fails(sessions, entry):
                if mend_cache.get(item["key"]) not in (MENDED_VERDICT, UNMENDED_VERDICT))
 
 
+def _runner_wrote(turn):
+    """Whether this turn handed work to the external runner (_RUNNER_RE) under
+    a brief that does not call itself read-only. What it wrote leaves no trace
+    in the session, so the hand-off stands for the edit — even one that failed,
+    or a read-only job whose brief came from a file and so shows no such words
+    here. Both can split one round into two."""
+    return turn["type"] == "assistant" and any(
+        _check_match(call["command"], _RUNNER_RE) and not _READ_ONLY_RE.search(call["command"])
+        for call in turn.get("bash_commands", []))
+
+
+def _review_record(turns, since):
+    """What _review_rounds reads of a session, from one pass over its subagent
+    transcripts: "reviews", each reviewer (see _is_reviewer) as {"start",
+    "end", "failed"}, "end" being when its verdict was filed, or its last turn
+    where its report carried no literal line; and "authored", when work was
+    written — by the session (_authors), by a subagent that was no reviewer,
+    or by the external runner (_runner_wrote). A subagent that wrote files and
+    filed no verdict is a worker whatever its brief said: one sent to mend "a
+    Blocker the read-only review found" reads to _is_reviewer as a review."""
+    reviews = []
+    authored = [t["ts"] for t in turns if t["ts"] and (_authors(t) or _runner_wrote(t))]
+    for path in _review_transcripts(turns):
+        rturns = read_turns(path)
+        stamps = [t["ts"] for t in rturns if t["ts"]]
+        if not stamps:
+            continue
+        wrote = [t["ts"] for t in rturns if t["ts"] and _authors(t)]
+        verdict = _agent_verdict(rturns, COMPLIANCE_VERDICT_RE, since)
+        if (wrote and verdict is None) or not _is_reviewer(rturns, COMPLIANCE_VERDICT_RE, since):
+            authored += wrote
+            continue
+        reviews.append({"start": stamps[0], "end": verdict["ts"] if verdict else stamps[-1],
+                        "failed": bool(verdict) and not COMPLIANCE_PASS_RE.search(verdict["text"])})
+    return {"reviews": reviews, "authored": authored}
+
+
+def _review_rounds(seg_turns, record):
+    """The review rounds of one segment, in order, each {"end", "failed"}. A
+    review opens a new round only when work was authored since the round before
+    it ended; otherwise it joins that round, so a spec reviewer and a quality
+    reviewer over the same diff are one round, not two. A round ends with its
+    first review to finish: a slower one beside it does not hide the mend.
+
+    Four things it cannot see: a mend written by a shell redirect, which
+    _authors leaves out; a Blocker answered with evidence and no edit; a second
+    review that fell in the next segment, because the user asked a question
+    before the mend began; and a runner review's verdict, which leaves no
+    transcript to read, so such a round never counts as failed. The first three
+    read as no second round, the direction that cannot flatter review.second."""
+    stamps = [t["ts"] for t in seg_turns if t["ts"]]
+    if not stamps:
+        return []
+    inside = [r for r in record["reviews"] if stamps[0] <= r["start"] <= stamps[-1]]
+    inside += [{"start": t["ts"], "end": t["ts"], "failed": False}
+               for i, t in enumerate(seg_turns) if t["ts"] and _runner_reviewed(seg_turns, i)]
+    rounds = []
+    for review in sorted(inside, key=lambda r: r["start"]):
+        if rounds and not any(rounds[-1]["end"] <= ts <= review["start"] for ts in record["authored"]):
+            rounds[-1] = {"end": min(rounds[-1]["end"], review["end"]),
+                          "failed": rounds[-1]["failed"] or review["failed"]}
+        else:
+            rounds.append({"end": review["end"], "failed": review["failed"]})
+    return rounds
+
+
+def _failed_segments(turns, entry):
+    """(seg_turns, size, reviewed_again) for each task segment in which a
+    review round FAILed; reviewed_again is whether another round followed."""
+    since = entry.get("since", "")
+    record = _review_record(turns, since)
+    for seg, size in _sized_segments(_prompt_runs(turns, since)):
+        seg_turns = _segment_turns(seg)
+        failed = [review["failed"] for review in _review_rounds(seg_turns, record)]
+        if any(failed):
+            yield seg_turns, size, failed.index(True) < len(failed) - 1
+
+
+def _stopped_on_fail(seg_turns, reviewed_again):
+    """Whether a segment closed on FAIL with no second round. CLAUDE.md asks
+    for that close when the mend leaves the checks red; whether they were red
+    is not read, so a skipped second review that closes on FAIL stands here
+    too, which is why the row counts these aloud."""
+    return not reviewed_again and _segment_verdict(seg_turns) == "FAIL"
+
+
+def score_second_review(turns, entry):
+    """applied = task segments in which a review FAILed, less those that
+    stopped there (see _stopped_on_fail); complied = those reviewed again after
+    the mend (see _review_rounds). Asks only whether the second review ran:
+    review.recovered reads whether the findings were mended."""
+    applied = 0
+    complied = 0
+    cuts = _new_cuts()
+    for seg_turns, size, reviewed_again in _failed_segments(turns, entry):
+        if _stopped_on_fail(seg_turns, reviewed_again):
+            continue
+        applied += 1
+        complied += int(reviewed_again)
+        _bump_run(cuts, seg_turns, reviewed_again, size)
+    return applied, complied, cuts
+
+
+def _stopped_fails(sessions, entry):
+    """The segments score_second_review leaves out, counted so the row can
+    name them beside the rate."""
+    return sum(1 for turns in sessions
+               for seg_turns, _, reviewed_again in _failed_segments(turns, entry)
+               if _stopped_on_fail(seg_turns, reviewed_again))
+
+
 def _worklog_configured():
     """Whether this machine names a worklog repo — the same pointer, and the
     same test seam, worklog-reminder.sh reads before it asks for an entry."""
@@ -1795,7 +1906,7 @@ def _bug_gate_data(turns, since):
     already gives score_task_shot/score_post_gate — called through
     _sized_segments, not modified, so those two scorers and their tests stay
     untouched), returning:
-      - completions: [{"key", "summary", "model", "size", "index"}] — every
+      - completions: [{"key", "summary", "model", "size", "index", "turns"}] — every
         segment that counts as a completion this row can hold responsible for a
         later bug report, in transcript order. "size" is the opening gauge's
         tier as every size cut reads it (_opening_size) — a looser join than
@@ -1854,14 +1965,15 @@ def _bug_gate_data(turns, since):
                                  "model": _run_model(seg_turns),
                                  "effort": _run_effort(seg_turns),
                                  "date": _run_date(seg_turns),
-                                 "size": sized[i][1], "index": i})
+                                 "size": sized[i][1], "index": i,
+                                 "turns": seg_turns})
     return completions, reports, len(segments)
 
 
-def score_bug_gate(turns, entry):
-    """applied = completions with a later segment in the same transcript to
-    observe; complied = those with no later segment's opening prompt judged,
-    against the running candidate list of completions before it in that
+def _judged_completions(turns, entry):
+    """(completion, clean) for each completion with a later segment in the same
+    transcript to observe; clean when no later segment's opening prompt was
+    judged, against the running candidate list of completions before it in that
     session, to report a defect naming this completion as its target. A
     report whose named target matches no candidate counts toward neither
     side — attribution must be certain, not assumed against the nearest
@@ -1870,7 +1982,7 @@ def score_bug_gate(turns, entry):
     completions, reports, num_segments = _bug_gate_data(turns, since)
     eligible = [c for c in completions if c["index"] < num_segments - 1]
     if not eligible:
-        return 0, 0, _new_cuts()
+        return []
     bug_verdicts = _bug_verdicts()
     hit_targets = set()
     for rep in reports:
@@ -1880,12 +1992,45 @@ def score_bug_gate(turns, entry):
         candidate_keys = {c["key"] for c in rep["candidates"]}
         if verdict["against"] in candidate_keys:
             hit_targets.add(verdict["against"])
+    return [(c, c["key"] not in hit_targets) for c in eligible]
+
+
+# How many review rounds a completion drew, as byRounds keys its cells.
+ROUNDS_NONE = "none"
+ROUNDS_ONE = "one"
+ROUNDS_MORE = "more"
+
+
+def _bugs_by_rounds(sessions, entry):
+    """score_bug_gate's own completions, split by how many review rounds (see
+    _review_rounds) each drew. A Codex session is left out, since its reviewers
+    leave no transcript here and would read as no review; the cells sum to the
+    row less those. A comparison, not a cause: a second round follows a FAIL, and a heavy task is reviewed per
+    step, so the work with more rounds was harder to begin with."""
+    counts = {key: {"applied": 0, "complied": 0} for key in (ROUNDS_NONE, ROUNDS_ONE, ROUNDS_MORE)}
+    for turns in sessions:
+        if turns and turns[0]["runtime"] == "codex":
+            continue
+        judged = _judged_completions(turns, entry)
+        if not judged:
+            continue
+        record = _review_record(turns, entry.get("since", ""))
+        for completion, clean in judged:
+            rounds = len(_review_rounds(completion["turns"], record))
+            cell = counts[ROUNDS_MORE if rounds > 1 else ROUNDS_ONE if rounds else ROUNDS_NONE]
+            cell["applied"] += 1
+            cell["complied"] += int(clean)
+    return _rated_cut(counts)
+
+
+def score_bug_gate(turns, entry):
+    """applied = the completions _judged_completions yields; complied = those
+    it calls clean."""
     applied = 0
     complied = 0
     cuts = _new_cuts()
-    for c in eligible:
+    for c, ok in _judged_completions(turns, entry):
         applied += 1
-        ok = c["key"] not in hit_targets
         if ok:
             complied += 1
         _bump_cuts(cuts, c["model"], c.get("effort"), c.get("date"), ok, c.get("size"))
@@ -2407,6 +2552,7 @@ def apply_rubric(files, rubric):
                "freeform-gate": score_freeform_gate, "post-gate": score_post_gate,
                "review-verdict": score_review_verdict,
                "review-recovered": score_review_recovered,
+               "second-review": score_second_review,
                "task-shot": score_task_shot, "plan-gate": score_plan_gate,
                "bug-gate": score_bug_gate, "verify": score_verify,
                "worklog-gate": score_worklog_gate}
@@ -2487,6 +2633,7 @@ def apply_rubric(files, rubric):
                 item["byDate"] = _gate_series(sessions)
             if kind == "bug-gate":
                 item["unattributed"] = _unattributed_bugs(sessions, entry)
+                item["byRounds"] = _bugs_by_rounds(sessions, entry)
             if kind == "post-gate" and entry.get("skipped"):
                 waived = list(_waived_segments(sessions, entry))
                 item["skipped"] = len(waived)
@@ -2495,6 +2642,8 @@ def apply_rubric(files, rubric):
                 item["unreviewed"] = _unreviewed_segments(sessions, entry)
             if kind == "review-recovered":
                 item["unjudged"] = _unjudged_fails(sessions, entry)
+            if kind == "second-review":
+                item["stopped"] = _stopped_fails(sessions, entry)
             if kind == "verify":
                 item["unmeasured"] = _unmeasured_runs(sessions, entry)
             if kind == "worklog-gate":
@@ -2927,6 +3076,9 @@ const STRINGS = {
     bugUnattributed: (n) => `${n} bug report${n === 1 ? "" : "s"} named no completion — each still counts its target clean, so this rate reads high by up to that many.`,
     runsUnmeasured: (n) => `${n} run${n === 1 ? "" : "s"} piped their output without 'set -o pipefail', so the exit status read is the pipe's, not the check's — excluded rather than counted as passes.`,
     worklogWaived: (sent, unsent) => `${sent + unsent} segment${sent + unsent === 1 ? "" : "s"} closed with a reasoned SKIPPED — excluded from this rate: ${sent} sent an entry, ${unsent} did not.`,
+    secondStopped: (n) => `${n} segment${n === 1 ? "" : "s"} closed on FAIL with no second review — excluded from this rate, since ${n === 1 ? "it" : "they"} claimed no pass.`,
+    byRounds: "By review rounds — ", byRoundsWholeScan: "By review rounds, whole scan — ",
+    rounds: { none: "no review", one: "one round", more: "two or more" },
     bySize: "By size — ", bySizeWholeScan: "By size, whole scan — ",
     sizes: { ungauged: "no gauge" },
     sizeCell: (label, rate, complied, applied, waived) => `${label} ${rate} (${complied}/${applied}${waived ? `, ${waived} waived` : ""})`,
@@ -2985,6 +3137,9 @@ const STRINGS = {
     bugUnattributed: (n) => `${n} 筆缺陷回報指不出對應的完成項——它們的目標仍被算作乾淨，因此此比率最多高估這麼多。`,
     runsUnmeasured: (n) => `${n} 次執行把輸出接上管線卻未加 'set -o pipefail'，讀到的結束碼屬於管線而非檢查本身——予以排除，而不是記成通過。`,
     worklogWaived: (sent, unsent) => `${sent + unsent} 個段落以具名理由的 SKIPPED 收尾——不計入此比率：${sent} 段已送出，${unsent} 段未送出。`,
+    secondStopped: (n) => `${n} 個段落以 FAIL 收尾、未做第二次審查——不計入此比率，因為並未宣稱通過。`,
+    byRounds: "依審查輪數 — ", byRoundsWholeScan: "依審查輪數（整段掃描）— ",
+    rounds: { none: "沒審", one: "審一輪", more: "審兩輪以上" },
     bySize: "依規模 — ", bySizeWholeScan: "依規模（整段掃描）— ",
     sizes: { ungauged: "無量表" },
     sizeCell: (label, rate, complied, applied, waived) => `${label} ${rate}（${complied}/${applied}${waived ? `，${waived} 段免除` : ""}）`,
@@ -3226,6 +3381,20 @@ function sizeLine(item, cutActive) {
       cell.complied, cell.applied, waived);
   });
   const label = cutActive ? S().bySizeWholeScan : S().bySize;
+  return `<p class="gnote">${esc(label + parts.join(S().sizeJoin))}</p>`;
+}
+
+// The bug row's completions split by how many review rounds each drew. Like
+// sizeLine's, these cells answer for the whole scan and say so under a chip.
+const ROUND_ORDER = ["none", "one", "more"];
+function roundsLine(item, cutActive) {
+  const parts = ROUND_ORDER
+    .map(key => ({ key, cell: (item.byRounds || {})[key] }))
+    .filter(c => c.cell && c.cell.applied)
+    .map(({ key, cell }) => S().sizeCell(S().rounds[key],
+      cell.applied < THIN_N ? S().thin : cell.rate + "%", cell.complied, cell.applied, 0));
+  if (!parts.length) return "";
+  const label = cutActive ? S().byRoundsWholeScan : S().byRounds;
   return `<p class="gnote">${esc(label + parts.join(S().sizeJoin))}</p>`;
 }
 
@@ -3471,6 +3640,8 @@ function render(tab, model, effort, days) {
     const unmeasured = i.unmeasured ? `<p class="gnote">${esc(S().runsUnmeasured(i.unmeasured))}</p>` : "";
     const sends = i.waivedSends && (i.waivedSends.sent + i.waivedSends.unsent) > 0
       ? `<p class="gnote">${esc(S().worklogWaived(i.waivedSends.sent, i.waivedSends.unsent))}</p>` : "";
+    const stopped = i.stopped ? `<p class="gnote">${esc(S().secondStopped(i.stopped))}</p>` : "";
+    const rounds = roundsLine(i, mSel || eSel || wSel);
     const sizes = sizeLine(i, mSel || eSel || wSel);
     const critRow = i.criterion ? `<tr class="critrow" data-crit="${esc(i.id)}"><td colspan="3"><div class="crit">${criterionHtml(itemCriterion(i))}</div></td></tr>` : "";
     // The rate above obeys the selected chip, as every row does; the chart below
@@ -3479,7 +3650,7 @@ function render(tab, model, effort, days) {
     const gateRow = i.byDate !== undefined
       ? `<tr class="gaterow"><td colspan="3">${gateChart(i, model)}</td></tr>` : "";
     return `<tr class="${i.status !== "ok" ? "pending" : ""}">
-      <td><code>${esc(i.id)}</code> ${info} ${statusBadge}<br>${esc(itemLabel(i))}${bar}${excluded}${waived}${reasons}${unpinned}${unmeasured}${sends}${sizes}</td>
+      <td><code>${esc(i.id)}</code> ${info} ${statusBadge}<br>${esc(itemLabel(i))}${bar}${excluded}${waived}${reasons}${unpinned}${unmeasured}${sends}${stopped}${rounds}${sizes}</td>
       <td>${esc(rate)}</td><td>${esc(n)}</td></tr>${critRow}${gateRow}`;
   };
   document.getElementById("rows").innerHTML = Object.keys(groups).sort((a, b) => tierRank(a) - tierRank(b)).map(t =>

@@ -322,8 +322,10 @@ Changes: &lt;files and intent, one line&gt;</pre>
             </li>
           </ul>
           <span class="small"
-            >Findings: fix before “done”, or name plainly as a knowing
-            exception. Fixes happen <i>before</i> the fresh verification — and a
+            >A <b>Blocker</b> means FAIL: fix it once, rerun the checks, and send
+            a second reviewer. If a Blocker still stands, stop and hand it to
+            the user. Smaller findings: fix before “done”, or name plainly as a
+            knowing exception; no second review. Fixes happen <i>before</i> the fresh verification — and a
             fix is itself code, so one pass of the project’s lint rides the
             fresh run beside the step’s own check.</span
           >

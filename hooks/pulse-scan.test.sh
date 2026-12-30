@@ -94,7 +94,7 @@ import json, re, sys
 rows = json.load(open(sys.argv[1], encoding="utf-8"))
 kinds = {"workflow", "grammar", "freeform-gate", "post-gate", "task-shot", "plan-gate",
          "git-probe", "forge-probe", "bug-gate", "review-verdict", "review-recovered",
-         "verify", "worklog-gate"}
+         "second-review", "verify", "worklog-gate"}
 tiers = {"deterministic", "structural", "heuristic"}
 req = {"id", "label", "kind", "tier", "applies", "complied", "denom", "criterion"}
 for r in rows:
@@ -4374,6 +4374,189 @@ PY
   check "worklog row names its waived segments in both locales" "$expected_wlnote" "$actual_wlnote"
 else
   echo "  skip · worklogWaived — node absent, JS not exercised"
+fi
+
+# ── 99 · second-review: a FAIL that was mended owes a second round. Each
+#         branch is a session of its own: re-reviewed; mended and closed PASS
+#         unreviewed; two reviewers of the same round (no edit between them),
+#         which are not a second round; a second FAIL, still a second round; a
+#         runner's second review; a mend written by a worker subagent, and one by
+#         the runner; a worker whose brief mentions the read-only review; a
+#         runner's read-only review with no mend, no second round; a parallel reviewer that outlasts the mend; a stop on FAIL,
+#         set apart; a PASS alone and a session before the rule, neither billed ──
+d=$(tmpdir)
+expected_second='again=1/1 unreviewed=1/0 sameround=1/0 failtwice=1/1 runner=1/1 worker=1/1 runnermend=1/1 quoting=1/1 runnerpeer=1/0 slowpeer=1/1 stopped=0/0 passed=0/0 early=0/0 stopped-count=1 live=ok|10|7|70|1'
+actual_second=$(PULSE_DIR="$d/pulse" PULSE_JUDGE_CMD="false" python3 - "$SCAN" "$RUBRIC" "$d" 2>/dev/null <<'PY'
+import importlib.util as u, sys, json, os
+sys.stdout.reconfigure(encoding="utf-8")
+spec = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(spec); spec.loader.exec_module(m)
+rubric = json.load(open(sys.argv[2], encoding="utf-8"))
+entry = next(r for r in rubric if r["id"] == "review.second")
+DAY = "2027-01-05"
+
+def turn(minute, *blocks, day=DAY, role="assistant"):
+    return {"type": role, "timestamp": "%sT10:%02d:00Z" % (day, minute),
+            "message": {"content": list(blocks)}}
+
+def text(words): return {"type": "text", "text": words}
+def edit(i): return {"type": "tool_use", "id": "e%d" % i, "name": "Edit", "input": {"file_path": "/repo/a.py"}}
+
+def session(name, body, reviews, day=DAY, worker=None):
+    path = os.path.join(sys.argv[3], name + ".jsonl")
+    opening = {"type": "user", "timestamp": day + "T10:00:00Z", "message": {"content": "fix the widget"}}
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.writelines(json.dumps(t) + "\n" for t in [opening, turn(1, edit(1), day=day)] + body)
+    folder = os.path.join(sys.argv[3], name, "subagents")
+    os.makedirs(folder)
+    for n, (start, end, verdict) in enumerate(reviews):
+        with open(os.path.join(folder, "agent-%d.jsonl" % n), "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(turn(start, text("Reading."), day=day)) + "\n")
+            fh.write(json.dumps(turn(end, text("Compliance Review: " + verdict), day=day)) + "\n")
+    if worker is not None:
+        with open(os.path.join(folder, "agent-worker.jsonl"), "w", encoding="utf-8") as fh:
+            fh.writelines(json.dumps(t) + "\n" for t in worker)
+    return path
+
+mend = turn(10, edit(2))
+def close(verdict, day=DAY): return turn(30, text("Compliance Review: " + verdict), day=day)
+codex = {"type": "tool_use", "id": "r1", "name": "Bash",
+         "input": {"command": "codex exec 'Review the diff. Read-only.'"}}
+answer = turn(21, {"type": "tool_result", "tool_use_id": "r1", "content": "fine"}, role="user")
+fixer = {"type": "tool_use", "id": "r2", "name": "Bash",
+         "input": {"command": "codex exec 'Fix the null check in a.py.'"}}
+fixed = turn(9, {"type": "tool_result", "tool_use_id": "r2", "content": "done"}, role="user")
+paths = {
+    "again": session("again", [mend, close("PASS")], [(2, 5, "FAIL"), (12, 15, "PASS")]),
+    "unreviewed": session("unreviewed", [mend, close("PASS")], [(2, 5, "FAIL")]),
+    "sameround": session("sameround", [mend, close("PASS")], [(2, 5, "FAIL"), (6, 8, "PASS")]),
+    "failtwice": session("failtwice", [mend, close("FAIL")], [(2, 5, "FAIL"), (12, 15, "FAIL")]),
+    "runner": session("runner", [mend, turn(20, codex), answer, close("PASS")], [(2, 5, "FAIL")]),
+    "worker": session("worker", [close("PASS")], [(2, 5, "FAIL"), (12, 15, "PASS")], worker=[mend]),
+    "runnermend": session("runnermend", [turn(8, fixer), fixed, close("PASS")], [(2, 5, "FAIL"), (12, 15, "PASS")]),
+    "quoting": session("quoting", [close("PASS")], [(2, 5, "FAIL"), (12, 15, "PASS")], worker=[
+        {"type": "user", "timestamp": DAY + "T10:09:00Z",
+         "message": {"content": "A read-only review found a Blocker: fix the null check in a.py."}},
+        mend, turn(11, text("Fixed."))]),
+    "runnerpeer": session("runnerpeer", [turn(8, codex), dict(answer, timestamp=DAY + "T10:09:00Z"), close("PASS")],
+                          [(2, 5, "FAIL"), (12, 15, "PASS")]),
+    "slowpeer": session("slowpeer", [turn(8, edit(2)), close("PASS")],
+                        [(2, 5, "FAIL"), (2, 20, "PASS"), (10, 15, "PASS")]),
+    "stopped": session("stopped", [mend, close("FAIL")], [(2, 5, "FAIL")]),
+    "passed": session("passed", [close("PASS")], [(2, 5, "PASS")]),
+    "early": session("early", [turn(10, edit(2), day="2026-12-01"), close("PASS", "2026-12-01")],
+                     [(2, 5, "FAIL")], day="2026-12-01"),
+}
+sessions = {name: m.read_turns(p) for name, p in paths.items()}
+print(" ".join("%s=%d/%d" % ((name,) + m.score_second_review(t, entry)[:2]) for name, t in sessions.items()), end=" ")
+print("stopped-count=%d" % m._stopped_fails(sessions.values(), entry), end=" ")
+items, _, _ = m.apply_rubric(list(paths.values()), rubric)
+row = next(i for i in items if i["id"] == "review.second")
+print("live=%s|%s|%s|%s|%s" % (row["status"], row["applied"], row["complied"], row["rate"], row["stopped"]))
+PY
+)
+check "second-review: each branch scores as named, and the live rubric wires it" "$expected_second" "$actual_second"
+
+# ── 100 · plan.bug-reported splits by review rounds: four completions — no
+#          review, one round, one round of two reviewers, two rounds — the
+#          unreviewed one drawing the bug. The cells sum to the row, and a
+#          Codex session joins none of them ──
+d=$(tmpdir)
+expected_rounds='4/3 none=1/0 one=2/2 more=1/1 codex=0'
+actual_rounds=$(PULSE_DIR="$d/pulse" PULSE_JUDGE_CMD="false" python3 - "$SCAN" "$RUBRIC" "$d" 2>/dev/null <<'PY'
+import importlib.util as u, sys, json, os
+sys.stdout.reconfigure(encoding="utf-8")
+spec = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(spec); spec.loader.exec_module(m)
+rubric = json.load(open(sys.argv[2], encoding="utf-8"))
+folder = sys.argv[3]
+turns, agents = [], []
+
+def add(role, hour, minute, *blocks):
+    turns.append({"type": role, "timestamp": "2026-08-20T%02d:%02d:00Z" % (hour, minute),
+                  "message": {"content": list(blocks) if role == "assistant" else blocks[0]}})
+
+def edit(i): return {"type": "tool_use", "id": "e%s" % i, "name": "Edit", "input": {"file_path": "/repo/a.py"}}
+
+def task(hour, reviews):
+    add("user", hour, 0, "add feature %d" % hour)
+    add("assistant", hour, 1, {"type": "text", "text": "Size ▰▱▱ minimum — small\nAcceptance:\n- works"})
+    add("user", hour, 2, "go")
+    add("assistant", hour, 3, edit("%da" % hour))
+    if len(reviews) and reviews[-1][0] > 10:
+        add("assistant", hour, 10, edit("%db" % hour))
+    add("assistant", hour, 30, {"type": "text", "text": "Compliance Review: PASS" if reviews else "Compliance Review: SKIPPED (reason: docs)"})
+    agents.extend((hour,) + r for r in reviews)
+
+task(9, [])
+task(10, [(4, 6, "PASS")])
+task(11, [(4, 6, "PASS"), (7, 8, "PASS")])
+task(12, [(4, 6, "FAIL"), (12, 14, "PASS")])
+task(13, [])
+path = os.path.join(folder, "rounds.jsonl")
+with open(path, "w", encoding="utf-8") as fh:
+    fh.writelines(json.dumps(t) + "\n" for t in turns)
+os.makedirs(os.path.join(folder, "rounds", "subagents"))
+for n, (hour, start, end, verdict) in enumerate(agents):
+    with open(os.path.join(folder, "rounds", "subagents", "agent-%d.jsonl" % n), "w", encoding="utf-8") as fh:
+        for minute, words in ((start, "Reading."), (end, "Compliance Review: " + verdict)):
+            fh.write(json.dumps({"type": "assistant", "timestamp": "2026-08-20T%02d:%02d:00Z" % (hour, minute),
+                                 "message": {"content": [{"type": "text", "text": words}]}}) + "\n")
+read = m.read_turns(path)
+os.makedirs(os.path.join(folder, "pulse"))
+json.dump({g["key"]: "accepted" for g in m._gate_sites(read)},
+          open(os.path.join(folder, "pulse", "verdicts.json"), "w"))
+completions, reports, _ = m._bug_gate_data(read, "")
+json.dump({r["key"]: {"verdict": "bug", "against": completions[0]["key"]} if n == 0
+           else {"verdict": "unrelated", "against": None} for n, r in enumerate(reports)},
+          open(os.path.join(folder, "pulse", "bug-verdicts.json"), "w"))
+m._VERDICTS_MEMO.clear()
+items, _, _ = m.apply_rubric([path], rubric)
+row = next(i for i in items if i["id"] == "plan.bug-reported")
+print("%d/%d " % (row["applied"], row["complied"]) + " ".join(
+    "%s=%d/%d" % (k, c["applied"], c["complied"]) for k, c in row["byRounds"].items()), end=" ")
+for t in read:
+    t["runtime"] = "codex"
+entry = next(r for r in rubric if r["id"] == "plan.bug-reported")
+print("codex=%d" % sum(c["applied"] for c in m._bugs_by_rounds([read], entry).values()))
+PY
+)
+check "bug-gate: the row splits by review rounds, and the cells sum to it" "$expected_rounds" "$actual_rounds"
+
+# ── 101 · the page draws the rounds split and the stopped note, in both
+#          locales; a thin cell withholds its rate ──
+if command -v node >/dev/null 2>&1; then
+  rjs="$ROOT/roundsline.js"
+  python3 - "$SCAN" "$rjs" <<'PY'
+import importlib.util as u, sys, re
+spec = u.spec_from_file_location("p", sys.argv[1]); m = u.module_from_spec(spec); spec.loader.exec_module(m)
+page = m._PAGE
+found = [re.search(p, page, re.S) for p in (r"const THIN_N = \d+;", r"const STRINGS = \{.*?\n\};",
+         r"const ROUND_ORDER = [^\n]*", r"function roundsLine\(item, cutActive\) \{.*?\n\}")]
+harness = """
+let currentLang = "en";
+const S = () => STRINGS[currentLang];
+const esc = (s) => String(s);
+const item = { byRounds: { more: { applied: 4, complied: 4, rate: 100 },
+  none: { applied: 120, complied: 90, rate: 75 }, one: { applied: 200, complied: 170, rate: 85 } } };
+console.log(roundsLine(item, false));
+currentLang = "zh";
+console.log(roundsLine(item, true));
+console.log("[" + roundsLine({}, false) + "][" + roundsLine({ byRounds: {} }, false) + "]");
+console.log(STRINGS.en.secondStopped(1));
+console.log(STRINGS.en.secondStopped(2));
+console.log(STRINGS.zh.secondStopped(2));
+"""
+open(sys.argv[2], "w", encoding="utf-8").write("\n".join([f.group(0) if f else "" for f in found] + [harness]))
+PY
+  expected_roundsline='<p class="gnote">By review rounds — no review 75% (90/120) · one round 85% (170/200) · two or more thin (4/4)</p>
+<p class="gnote">依審查輪數（整段掃描）— 沒審 75%（90/120）· 審一輪 85%（170/200）· 審兩輪以上 樣本過少（4/4）</p>
+[][]
+1 segment closed on FAIL with no second review — excluded from this rate, since it claimed no pass.
+2 segments closed on FAIL with no second review — excluded from this rate, since they claimed no pass.
+2 個段落以 FAIL 收尾、未做第二次審查——不計入此比率，因為並未宣稱通過。'
+  actual_roundsline=$(node "$rjs" 2>&1)
+  check "roundsLine and the stopped note read true in both locales" "$expected_roundsline" "$actual_roundsline"
+else
+  echo "  skip · roundsLine — node absent, JS not exercised"
 fi
 
 echo ""

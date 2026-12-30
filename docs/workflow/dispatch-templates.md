@@ -81,7 +81,9 @@ Order: spec compliance first (missing pieces AND unasked-for additions),
 then quality. Over-built is as much a failure as under-built.
 Read-only — report, do not fix.
 Acceptance: every finding carries file:line, what is wrong, and severity
-(blocker / minor / nit); the report's final line is the literal
+(blocker / minor / nit). Blocker = wrong behaviour, a planned item missing,
+work outside the plan or its non-goals, data or security at stake; FAIL only
+when one stands. The report's final line is the literal
 `Compliance Review: PASS` or `Compliance Review: FAIL`, colon included —
 the pulse's `review.verdict` reads the outcome from that exact form.
 Report: a one-line plain verdict first, then numbered findings, most severe

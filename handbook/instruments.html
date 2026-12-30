@@ -182,7 +182,7 @@
       <h3>The adherence pulse — <span class="name">/este</span></h3>
       <p>
         <code>hooks/pulse-scan.py</code> walks every paired config root's
-        session transcripts and scores seven dimensions from
+        session transcripts and scores nine dimensions from
         <code>hooks/pulse-rubric.json</code>:
       </p>
       <table>
@@ -223,6 +223,12 @@
             <td><code>review.recovered</code></td>
             <td>A Compliance Review FAIL gets mended before the segment closes</td>
             <td>FAILs found</td>
+            <td>heuristic</td>
+          </tr>
+          <tr>
+            <td><code>review.second</code></td>
+            <td>A Compliance Review FAIL gets a second review after the mend</td>
+            <td>task segments with a FAIL</td>
             <td>heuristic</td>
           </tr>
           <tr>
