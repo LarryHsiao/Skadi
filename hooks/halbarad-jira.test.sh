@@ -243,6 +243,9 @@ ticket16 PSG-2 done "$VIV" >"$FX16/issue-PSG-2.json"
 read16() { HALBARAD_CURSOR_FILE="$FX16/none/cursor.md" HALBARAD_JIRA_FIXTURE_DIR="$FX16" bash "$TOOL" "$@" 2>/dev/null; }
 check "a ticket's due date is told, and none is empty" '["",true]' \
   "$(read16 open | jq -c '[.tickets[0].due, (.tickets[0] | has("due"))]')"
+check "a ticket's page is told when the site is known" 'https://jira.example/browse/PSG-1' \
+  "$(HALBARAD_JIRA_URL=https://jira.example/ read16 open | jq -r '.tickets[0].url')"
+check "no site, no page" '' "$(HALBARAD_JIRA_URL= read16 open | jq -r '.tickets[0].url')"
 shape16='[[.tickets[] | [.key, .category, .assigned]], .unread]'
 expected_open='[[["PSG-1","new",true]],[]]'
 check "open lists the user's unfinished tickets" "$expected_open" "$(read16 open | jq -c "$shape16")"

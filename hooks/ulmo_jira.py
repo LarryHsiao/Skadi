@@ -34,6 +34,7 @@ class Ticket:
     due: str = ""  # a date, YYYY-MM-DD, when the ticket has one
     release: str = ""  # the date of its next release, when it has no due date
     sprint: str = ""  # the date its running sprint ends on; None when Jira did not tell of sprints
+    url: str = ""  # its web page, when the site is known
 
     def named_in(self, text):
         key = re.escape(self.ref[len(PREFIX):])
@@ -95,4 +96,4 @@ def _ticket(row):
     state = ENDED if row["category"] == "done" else OPEN if row["assigned"] else AWAY
     return Ticket(PREFIX + row["key"], state, row["status"], STAGES.get(row["category"], "begun"),
                   parse_ts(row["updated"]), row["summary"],
-                  row["due"], row["release"], row["sprint"])
+                  row["due"], row["release"], row["sprint"], row["url"])

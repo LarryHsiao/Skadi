@@ -644,9 +644,32 @@
          ellipse; the detail holds them whole and wraps. */
       .workspace.listed {
         display: grid;
-        grid-template-columns: 19rem minmax(0, 1fr);
-        gap: 0.8rem;
+        /* The chosen width, held to what still leaves the cards room. */
+        grid-template-columns: clamp(16rem, var(--side, 19rem), calc(100% - 24.8rem)) 0.8rem minmax(0, 1fr);
         align-items: start;
+      }
+      .tdgrip {
+        display: none;
+      }
+      .workspace.listed > .tdgrip {
+        display: block;
+        position: sticky;
+        top: var(--below-header, 0);
+        height: calc(100vh - var(--below-header, 0px) - 1rem);
+        cursor: col-resize;
+        touch-action: none;
+      }
+      .tdgrip::after {
+        content: "";
+        display: block;
+        width: 2px;
+        height: 100%;
+        margin: 0 auto;
+        background: var(--line);
+      }
+      .tdgrip:hover::after,
+      .tdgrip:focus-visible::after {
+        background: var(--accent);
       }
       .workspace.listed > * {
         min-width: 0;
@@ -720,19 +743,49 @@
         font-weight: 400;
         color: var(--accent);
       }
+      .tdfilters {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.3rem;
+        margin: 0.2rem 0 0.35rem;
+      }
+      .tdf {
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 0.05rem 0.5rem;
+        background: none;
+        color: var(--accent);
+        font: inherit;
+        font-size: 0.74rem;
+        cursor: pointer;
+      }
+      .tdf[aria-pressed="true"] {
+        border-color: var(--accent);
+        background: var(--accent);
+        color: var(--raise);
+      }
       .tdmeta {
         display: flex;
         flex-wrap: wrap;
-        gap: 0.1rem 0.5rem;
+        gap: 0.25rem 0.3rem;
+        margin-top: 0.2rem;
         font-size: 0.74rem;
         color: var(--accent);
+      }
+      .tdmeta a {
+        color: inherit;
+        text-decoration: underline;
       }
       .tdmeta span {
         min-width: 0;
         overflow-wrap: anywhere;
+        border: 1px solid var(--line);
+        border-radius: 3px;
+        padding: 0 0.3rem;
       }
       .tdmeta .maybe,
       .tdmeta .due {
+        border-color: var(--red);
         color: var(--red);
       }
       .tdet {
@@ -750,6 +803,10 @@
       @media (max-width: 760px) {
         .workspace.listed {
           grid-template-columns: minmax(0, 1fr);
+          row-gap: 0.8rem;
+        }
+        .workspace.listed > .tdgrip {
+          display: none;
         }
         .tdlist .tdet {
           display: block;
@@ -802,6 +859,8 @@
       </div>
       <div class="workspace" id="workspace">
         <aside class="tdlist" id="todo" hidden></aside>
+        <div class="tdgrip" id="todogrip" role="separator" aria-orientation="vertical"
+          aria-label="調整清單寬度" tabindex="0" title="拖曳調整寬度，雙擊回預設"></div>
         <div>
           <div id="tododetail"></div>
           <div class="attentionband" id="attention"></div>
@@ -857,7 +916,7 @@
           }
           channels = loaded;
           // Re-render only when a channel arrived, left, or changed a stamp.
-          const sig = loaded.map(channelStamp).join("|");
+          const sig = [...loaded.map(channelStamp), await loadWaitFilters()].join("|");
           if (sig !== lastSig) {
             lastSig = sig;
             render();
@@ -952,6 +1011,10 @@
       const TODO_SIZES = ["小", "中", "大"];
       const TODO_CATEGORIES = { work: "工作", personal: "自己的", unsorted: "沒分類" };
       const TODO_REFS_SHOWN = 3;
+      const TODO_TICKETS_SHOWN = 3; // a row with more counts them by status
+      const TODO_SIDE_MIN = 256; // px, the 16rem of the column's clamp
+      const TODO_MAIN_MIN = 397; // px, the 24rem it leaves the cards and the grip's 0.8rem
+      const todoSide = (px, whole) => Math.round(Math.max(TODO_SIDE_MIN, Math.min(px, whole - TODO_MAIN_MIN)));
 
       const TODO_DUE_SOON = 7; // days, as DUE_SOON in ulmo_list.py
 
@@ -999,10 +1062,56 @@
           .sort((a, b) => pressing(a).localeCompare(pressing(b)) || others(a) - others(b) || b.blocks - a.blocks || size(a) - size(b) || a.at.localeCompare(b.at));
       }
 
-      // The items on show, in reading order; what a group folds is not among them.
-      function todoShown(lists, now) {
+      // The kinds the waiting group is filtered by, each a set of status names.
+      // ~/.skadi/board/wait-filters.json, when there, replaces them on this machine.
+      const TODO_ALL = "全部";
+      const TODO_OTHER = "其他";
+      const TODO_WAIT_FILTERS = [
+        { label: "測試驗收", statuses: ["DEV QA", "UAT@DEMO", "Staging"] },
+        { label: "審查中", statuses: ["In Review", "Reviewing"] },
+        { label: "未開工", statuses: ["Design To Do"] },
+      ];
+      // A status by its name alone: "4. DEV QA" and "dev qa" are one.
+      const todoStatusName = (status) => status.replace(/^-?\d+\.\s*/, "").toLowerCase();
+
+      // The settings file as filters, or null when it is not of their shape.
+      function todoWaitFilters(raw) {
+        const sound = (f) => typeof f?.label === "string" && f.label !== "" && ![TODO_ALL, TODO_OTHER].includes(f.label) &&
+          Array.isArray(f.statuses) && f.statuses.every((s) => typeof s === "string");
+        return Array.isArray(raw) && raw.every(sound) && new Set(raw.map((f) => f.label)).size === raw.length ? raw : null;
+      }
+
+      // The kinds an item falls under: one per status any filter names, and the
+      // rest for a status none does or an item with no ticket.
+      function todoKinds(i, filters) {
+        const held = Object.entries(i.statuses ?? {}).filter(([ref]) => ref.startsWith("jira:")).map(([, s]) => todoStatusName(s));
+        const kinds = (held.length ? held : [""]).map(
+          (name) => filters.find((f) => f.statuses.some((s) => todoStatusName(s) === name))?.label ?? TODO_OTHER,
+        );
+        return [...new Set(kinds)];
+      }
+
+      // The chips over the waiting items, the kind in force, and what it leaves.
+      function todoWait(mine, filters, chosen) {
+        const kinds = mine.map((i) => todoKinds(i, filters));
+        const counts = [...filters.map((f) => f.label), TODO_OTHER]
+          .map((label) => [label, kinds.filter((k) => k.includes(label)).length])
+          .filter(([, n]) => n);
+        const on = counts.length > 1 && counts.some(([label]) => label === chosen) ? chosen : TODO_ALL;
+        return {
+          tabs: counts.length > 1 ? [[TODO_ALL, mine.length], ...counts] : [],
+          on,
+          kept: on === TODO_ALL ? mine : mine.filter((_, n) => kinds[n].includes(on)),
+        };
+      }
+
+      // The items on show, in reading order; what a group folds or filters out is not among them.
+      function todoShown(lists, now, filters = TODO_WAIT_FILTERS, chosen = TODO_ALL) {
         const items = todoItems(lists, now);
-        return TODO_GROUPS.flatMap((g) => items.filter((i) => i.group === g.key).slice(0, g.most));
+        return TODO_GROUPS.flatMap((g) => {
+          const mine = items.filter((i) => i.group === g.key);
+          return (g.key === "wait" ? todoWait(mine, filters, chosen).kept : mine).slice(0, g.most);
+        });
       }
 
       function todoClock(at) {
@@ -1021,17 +1130,37 @@
         return log ? "worklog " + todoClock(log[1]) : ref.replace(/^git:/, "git ").replace(/^[pm]r:/, "PR ").replace(/^jira:/, "Jira ").replace(/^teams:.*/, "Teams").replace(/^chore:/, "雜事 ");
       }
 
-      function todoMeta(i, now) {
+      // Only a web address is made a link; only the detail asks for one, since a row is a button.
+      function todoTicket(ref, urls) {
+        const key = esc(ref.replace(/^jira:/, ""));
+        const url = urls[ref] ?? "";
+        return /^https?:\/\//.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener">${key}</a>` : key;
+      }
+
+      // What the item says of each source. A row (`whole` false) with many tickets
+      // counts them by status; the detail names each, linked.
+      function todoStatusHtml(i, whole) {
+        const held = Object.entries(i.statuses ?? {});
+        const tickets = held.filter(([ref]) => ref.startsWith("jira:"));
+        const counted = !whole && tickets.length > TODO_TICKETS_SHOWN;
+        const counts = new Map();
+        if (counted) for (const [, status] of tickets) counts.set(status, (counts.get(status) ?? 0) + 1);
+        const named = (counted ? held.filter(([ref]) => !ref.startsWith("jira:")) : held).map(([ref, status]) =>
+          `<span>${todoTicket(ref.replace(/^teams:.*/, "Teams").replace(/^chore:.*/, "雜事"), whole ? i.urls ?? {} : {})} ${esc(status)}</span>`);
+        const summed = [...counts].map(([status, n]) => `<span>${esc(status)} × ${n.toLocaleString("en-US")}</span>`);
+        return [...new Set([...summed, ...named])].join("");
+      }
+
+      function todoMeta(i, now, whole = false) {
         const maybe = i.maybe_done ? `<span class="maybe">可能已收尾</span>` : "";
-        const told = Object.entries(i.statuses ?? {}).map(([ref, status]) => `<span>${esc(`${ref.replace(/^jira:/, "").replace(/^teams:.*/, "Teams").replace(/^chore:.*/, "雜事")} ${status}`)}</span>`);
-        return `<span class="tdmeta">${todoDueHtml(i, now)}${todoSprintHtml(i, now)}${[...new Set(told)].join("")}<span>${esc(i.size)}</span><span>${esc(TODO_CATEGORIES[i.category])}</span><span>放 ${todoIdle(i.at, now)}</span><span>球：${esc(i.ball)}</span>${maybe}</span>`;
+        return `<span class="tdmeta">${todoDueHtml(i, now)}${todoSprintHtml(i, now)}${todoStatusHtml(i, whole)}<span>${esc(i.size)}</span><span>${esc(TODO_CATEGORIES[i.category])}</span><span>放 ${todoIdle(i.at, now)}</span><span>球：${esc(i.ball)}</span>${maybe}</span>`;
       }
 
       function todoDetailHtml(i, now) {
         if (!i) return "";
         const rest = i.refs.length - TODO_REFS_SHOWN;
         const sources = i.refs.slice(0, TODO_REFS_SHOWN).map(todoSource).join("、") + (rest > 0 ? `，另 ${rest} 筆` : "");
-        return `<div class="tdet"><h3>${esc(i.number)} ${esc(i.title)}</h3>${todoMeta(i, now)}
+        return `<div class="tdet"><h3>${esc(i.number)} ${esc(i.title)}</h3>${todoMeta(i, now, true)}
       <p><b>為什麼：</b>${esc(i.why)}</p><p><b>怎麼接著做：</b>${esc(i.next)}</p><p><b>出處：</b>${esc(sources)}</p></div>`;
       }
 
@@ -1047,13 +1176,21 @@
         return `<details class="tdnote" id="${id}"${open}><summary>${summary}</summary>${lines.map((t) => `<div>${esc(t)}</div>`).join("")}</details>`;
       }
 
-      function todoGroupHtml(group, items, picked, opened, now) {
-        const mine = items.filter((i) => i.group === group.key);
-        if (!mine.length) return "";
+      function todoChipsHtml({ tabs, on }) {
+        const chips = tabs.map(([label, n]) =>
+          `<button type="button" class="tdf" data-filter="${esc(label)}" aria-pressed="${label === on}">${esc(label)} <b>${n.toLocaleString("en-US")}</b></button>`);
+        return chips.length ? `<div class="tdfilters">${chips.join("")}</div>` : "";
+      }
+
+      function todoGroupHtml(group, items, picked, opened, now, filters, chosen) {
+        const all = items.filter((i) => i.group === group.key);
+        if (!all.length) return "";
+        const wait = group.key === "wait" ? todoWait(all, filters, chosen) : null;
+        const mine = wait ? wait.kept : all;
         const folded = mine.slice(group.most);
         const more = todoFold(`todomore-${group.key}`, `還有 ${folded.length} 件`, folded.map((i) => `${i.number} ${i.title}`), opened);
         const rows = mine.slice(0, group.most).map((i) => todoRow(i, picked, now)).join("");
-        return `<div class="tdgrp"><span>${group.label}</span><span>${mine.length}</span></div>${rows}${more}`;
+        return `<div class="tdgrp"><span>${group.label}</span><span>${all.length}</span></div>${wait ? todoChipsHtml(wait) : ""}${rows}${more}`;
       }
 
       function todoDoneHtml(lists) {
@@ -1089,15 +1226,16 @@
         return unread.length ? [`${label}：${unread.join("、")}`] : [];
       }
 
-      function todoListHtml(lists, picked, opened, now) {
+      function todoListHtml(lists, picked, opened, now, filters = TODO_WAIT_FILTERS, chosen = TODO_ALL, refused = false) {
         const items = todoItems(lists, now);
         const stamps = lists.map((c) => `${TODO_CATEGORIES[c.category]} ${todoClock(c.updated)}`).join(" · ");
         const work = lists.filter((c) => c.category === "work"); // every ticket and message is work
         const asked = todoAskedHtml("PR 更新", lists, "pulls") + todoAskedHtml("Jira 更新", work, "tickets") + todoAskedHtml("Teams 更新", work, "teams");
         const told = [...lists.flatMap((c) => c.notes), ...todoUnread("讀不到的 PR", lists, "pulls"), ...todoUnread("讀不到的 Jira 單", work, "tickets"), ...todoUnread("讀不到的 Teams 訊息", work, "teams")];
+        if (refused) told.push("wait-filters.json 格式不對，先用內建分類");
         const notes = [...new Set(told)].map((n) => `<div class="tdnote">${esc(n)}</div>`).join("");
         const body = items.some((i) => i.group !== "stale")
-          ? TODO_GROUPS.map((g) => todoGroupHtml(g, items, picked, opened, now)).join("")
+          ? TODO_GROUPS.map((g) => todoGroupHtml(g, items, picked, opened, now, filters, chosen)).join("")
           : `<div class="empty">目前沒有在處理的事。</div>`;
         return `<h2>手上的事</h2><div class="tdnote">整理時間：${stamps}</div>${asked}${notes}${body}${todoDoneHtml(lists)}${todoFootHtml(lists, opened)}`;
       }
@@ -1107,6 +1245,7 @@
         const held = document.activeElement;
         if (!el.contains(held)) return "";
         if (held.dataset.number) return `button.tditem[data-number="${held.dataset.number}"]`;
+        if (held.dataset.filter) return `button.tdf[data-filter="${held.dataset.filter.replace(/["\\]/g, "\\$&")}"]`;
         const fold = held.closest("details");
         return fold ? `#${fold.id} > summary` : "";
       }
@@ -1114,10 +1253,38 @@
       // Both outlive the poll's wholesale re-render, as the spend band's span does.
       let todoPicked = null;
       const todoOpened = new Set();
+      const TODO_FILTER_KEY = "ulmoWaitFilter";
+      let todoFilter = TODO_ALL;
+      try { todoFilter = localStorage.getItem(TODO_FILTER_KEY) || TODO_ALL; } catch { /* no storage: all */ }
+      let todoFilters = TODO_WAIT_FILTERS;
+      let todoRefused = false;
+
+      // No file is the usual case and keeps the built-in kinds without a word.
+      async function loadWaitFilters() {
+        let kept = null;
+        let refused = false;
+        let answer;
+        try {
+          answer = await fetch("wait-filters.json?_=" + Date.now());
+        } catch {
+          return JSON.stringify([todoFilters, todoRefused]); // unreachable says nothing about the file
+        }
+        try {
+          if (answer.ok) {
+            kept = todoWaitFilters(await answer.json());
+            refused = !kept;
+          }
+        } catch {
+          refused = true;
+        }
+        todoFilters = kept ?? TODO_WAIT_FILTERS;
+        todoRefused = refused;
+        return JSON.stringify([todoFilters, todoRefused]);
+      }
 
       function renderTodo(lists) {
         const now = Date.now();
-        const shown = todoShown(lists, now);
+        const shown = todoShown(lists, now, todoFilters, todoFilter);
         const item = shown.find((i) => i.number === todoPicked) || shown[0];
         const el = document.getElementById("todo");
         const below = document.querySelector(".header").offsetHeight + 10;
@@ -1125,10 +1292,68 @@
         document.getElementById("workspace").classList.toggle("listed", lists.length > 0);
         const focus = todoFocus(el);
         el.hidden = !lists.length;
-        el.innerHTML = lists.length ? todoListHtml(lists, item && item.number, todoOpened, now) : "";
+        el.innerHTML = lists.length ? todoListHtml(lists, item && item.number, todoOpened, now, todoFilters, todoFilter, todoRefused) : "";
+        if (lists.length) tellTodoSide(el.offsetWidth);
         if (focus) el.querySelector(focus)?.focus({ preventScroll: true });
         document.getElementById("tododetail").innerHTML = todoDetailHtml(item, now);
       }
+
+      // The list's width: dragged, keyed or reset at the grip, kept in this browser.
+      const TODO_SIDE_KEY = "ulmoSideWidth";
+      const TODO_SIDE_STEP = 16; // px an arrow key moves it
+      function setTodoSide(px) {
+        const space = document.getElementById("workspace");
+        const width = todoSide(px, space.clientWidth);
+        space.style.setProperty("--side", `${width}px`);
+        tellTodoSide(width);
+        return width;
+      }
+      function tellTodoSide(width) {
+        const grip = document.getElementById("todogrip");
+        const whole = document.getElementById("workspace").clientWidth;
+        grip.setAttribute("aria-valuemin", TODO_SIDE_MIN);
+        grip.setAttribute("aria-valuemax", todoSide(whole, whole));
+        grip.setAttribute("aria-valuenow", width);
+      }
+      const keepTodoSide = (width) => {
+        try { localStorage.setItem(TODO_SIDE_KEY, String(width)); } catch { /* no storage: the width lasts the page */ }
+      };
+      function wireTodoGrip() {
+        const grip = document.getElementById("todogrip");
+        const list = document.getElementById("todo");
+        let width = null;
+        try { width = Number(localStorage.getItem(TODO_SIDE_KEY)) || null; } catch { /* as above */ }
+        // Set as kept, unheld: the column's own clamp fits it to this window.
+        if (width) document.getElementById("workspace").style.setProperty("--side", `${width}px`);
+        let held = 0; // px between the pointer and the list's edge when the drag began
+        grip.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0) return;
+          e.preventDefault();
+          grip.setPointerCapture(e.pointerId);
+          held = e.clientX - list.getBoundingClientRect().right;
+          width = null;
+        });
+        grip.addEventListener("pointermove", (e) => {
+          if (grip.hasPointerCapture(e.pointerId)) width = setTodoSide(e.clientX - held - list.getBoundingClientRect().left);
+        });
+        // Released, cancelled or taken away: each ends the capture.
+        grip.addEventListener("lostpointercapture", () => {
+          if (width) keepTodoSide(width);
+          width = null;
+        });
+        grip.addEventListener("keydown", (e) => {
+          const step = { ArrowLeft: -TODO_SIDE_STEP, ArrowRight: TODO_SIDE_STEP }[e.key];
+          if (!step) return;
+          e.preventDefault();
+          keepTodoSide(setTodoSide(list.offsetWidth + step));
+        });
+        grip.addEventListener("dblclick", () => {
+          document.getElementById("workspace").style.removeProperty("--side");
+          tellTodoSide(list.offsetWidth);
+          try { localStorage.removeItem(TODO_SIDE_KEY); } catch { /* as above */ }
+        });
+      }
+      wireTodoGrip();
 
       // Sweep verdict → an existing pill class + its label.
       function verdictPill(v) {
@@ -1842,6 +2067,13 @@
       });
 
       document.getElementById("todo").addEventListener("click", (e) => {
+        const chip = e.target.closest("button.tdf");
+        if (chip) {
+          todoFilter = chip.dataset.filter;
+          try { localStorage.setItem(TODO_FILTER_KEY, todoFilter); } catch { /* lasts the page */ }
+          render();
+          return;
+        }
         const row = e.target.closest("button.tditem");
         if (!row) return;
         todoPicked = Number(row.dataset.number);
