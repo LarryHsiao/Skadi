@@ -115,7 +115,15 @@ the growth line.
 
 When `/ulmo` has filed a list, the page opens a left column, 手上的事, from
 `todo-work.json` and `todo-personal.json`: what is in hand, half done, waiting,
-could come next, and done in the last 7 days. A click on an item shows its
+could come next, and done in the last 7 days. The column's width is dragged at
+its right edge, moved by the arrow keys or reset by a double-click, and is kept
+in that browser. A ticket's key in the detail opens its Jira page. The waiting group has filter
+chips by ticket status (測試驗收: DEV QA, UAT@DEMO, Staging; 審查中: In Review, Reviewing;
+未開工: Design To Do; 其他: the rest), the choice kept in the browser. A
+`~/.skadi/board/wait-filters.json` replaces the kinds on this machine:
+`[{"label": "測試驗收", "statuses": ["DEV QA", "Staging"]}]`; a status is matched by name,
+ignoring case and a leading "4. ", and what no entry names is 其他. A label that is empty,
+repeated, 全部 or 其他 refuses the whole file. A click on an item shows its
 detail on the right, or beneath it on a narrow screen. The column only shows;
 `/ulmo` is its one writer, by hand and, for pull requests and tickets that have ended, every
 15 minutes through this server. With no such file the page keeps its full width.

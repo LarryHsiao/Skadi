@@ -580,5 +580,29 @@ class FileTest(unittest.TestCase):
             self.assertEqual(2, len(list(board.iterdir())))
 
 
+class TicketPageTest(unittest.TestCase):
+    URL = "https://j.example/browse/A-1"
+
+    def told(self, url):
+        return ulmo_list.told_now(Ticket("jira:A-1", "open", "s", "", NOW, "t", url=url))
+
+    def test_the_page_is_told_only_when_known(self):
+        self.assertEqual(self.URL, self.told(self.URL)["url"])
+        self.assertNotIn("url", self.told(""))
+
+    def test_a_filed_item_carries_the_page(self):
+        cited = {"ref": "jira:A-1", "category": "work", "at": ulmo_list.stamp(NOW), "moving": False, "url": self.URL}
+        raw = {"refs": ["j1"], "group": "wait", "title": "t", "why": "w", "next": "n", "size": "小", "ball": "你"}
+        self.assertEqual({"jira:A-1": self.URL}, ulmo_list._item(raw, {"j1": cited}, None, 1, NOW)["urls"])
+
+    def test_a_listed_item_gains_the_page_at_refresh(self):
+        held = {"refs": ["jira:A-1"], "statuses": {}}
+        self.assertEqual({"jira:A-1": self.URL}, ulmo_list._restated(held, {"jira:A-1": self.told(self.URL)})["urls"])
+
+    def test_a_silent_answer_keeps_the_page(self):
+        held = {"refs": ["jira:A-1"], "urls": {"jira:A-1": self.URL}}
+        self.assertEqual({"jira:A-1": self.URL}, ulmo_list._restated(held, {})["urls"])
+
+
 if __name__ == "__main__":
     unittest.main()

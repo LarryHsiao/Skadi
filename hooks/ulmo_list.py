@@ -340,6 +340,7 @@ def _item(raw, evidence, old, number, now):
         "refs": refs,
         "answered": answered,
         "statuses": {**(old or {}).get("statuses", {}), **{e["ref"]: e["status"] for e in cited if "status" in e}},
+        "urls": _pages((old or {}).get("urls", {}), {e["ref"]: e for e in cited}),
         **dates,
     }
 
@@ -427,14 +428,20 @@ def _not_looked_at(item, pulls):
 def told_now(ticket):
     """What an item shows of a ticket, less what Jira did not tell. One that ended or is no longer the user's keeps no date."""
     dates = {name: getattr(ticket, name) if ticket.state == OPEN else "" for name in DATES.values()}
-    return {"status": ticket.status, **{name: on for name, on in dates.items() if on is not None}}
+    page = {"url": ticket.url} if ticket.url else {}
+    return {"status": ticket.status, **page, **{name: on for name, on in dates.items() if on is not None}}
+
+
+def _pages(held, told):
+    """{ref: web page} of an item's tickets; one `told` says nothing of keeps the page it had."""
+    return {**held, **{r: row["url"] for r, row in told.items() if is_ticket(r) and "url" in row}}
 
 
 def _restated(item, told):
     """The item with each ticket's status and dates as in `told`, {ref: `told_now`}; one missing there keeps its own."""
     mine = {r: told[r] for r in item["refs"] if r in told}
     return {**item, "statuses": {**item.get("statuses", {}), **{r: row["status"] for r, row in mine.items()}},
-            **_dates(item, mine)}
+            "urls": _pages(item.get("urls", {}), mine), **_dates(item, mine)}
 
 
 def _last_asked(channel, name, of_kind, unread, now):

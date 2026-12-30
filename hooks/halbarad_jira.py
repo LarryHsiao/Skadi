@@ -343,11 +343,17 @@ def sprint_end(sprints):
     return f"{min(ends).astimezone():%Y-%m-%d}" if ends else ""
 
 
+def ticket_page(key):
+    """The ticket's web page, empty when the site is not known."""
+    base = os.environ.get("HALBARAD_JIRA_URL", "").rstrip("/")
+    return f"{base}/browse/{key}" if base else ""
+
+
 def ticket_row(key, issue, me, sprint):
     """`sprint` is what `sprint_field` gave. A release's date stands in only for a missing due date."""
     fields = issue["fields"]
     due = fields.get("duedate") or ""
-    return {"key": key, "summary": fields["summary"], "status": fields["status"]["name"],
+    return {"key": key, "summary": fields["summary"], "status": fields["status"]["name"], "url": ticket_page(issue["key"]),
             "category": fields["status"]["statusCategory"]["key"], "updated": fields["updated"],
             "due": due, "release": "" if due else release_date(fields.get("fixVersions")),
             "sprint": None if sprint is None else sprint_end(fields.get(sprint)),

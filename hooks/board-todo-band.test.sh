@@ -19,8 +19,8 @@ if (start === -1 || end === -1) {
 const esc = (s) =>
   String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const document = { activeElement: null }; // read by todoFocus
-const { todoShown, todoListHtml, todoDetailHtml, todoIdle, todoFocus } = eval(
-  `(() => { ${page.slice(start, end)}; return { todoShown, todoListHtml, todoDetailHtml, todoIdle, todoFocus }; })()`);
+const { todoShown, todoListHtml, todoDetailHtml, todoIdle, todoFocus, todoSide, todoKinds, todoWaitFilters } = eval(
+  `(() => { ${page.slice(start, end)}; return { todoShown, todoListHtml, todoDetailHtml, todoIdle, todoFocus, todoSide, todoKinds, todoWaitFilters }; })()`);
 
 const NOW = Date.parse("2026-12-28T12:00:00Z");
 let failed = 0;
@@ -94,6 +94,49 @@ check("a ticket is named as a source", true, todoDetailHtml(item(1, { refs: ["ji
 const ticketed = html([list([item(1, { statuses: { "jira:AB-1": "In <b>Review" } })])], 1);
 check("a ticket's key and status stand in the row and in the detail", [2, 0],
   [count(ticketed, "<span>AB-1 In &lt;b&gt;Review</span>"), count(ticketed, "<b>Review")]);
+
+const link = (url) => todoDetailHtml(item(1, { statuses: { "jira:AB-1": "To Do" }, urls: { "jira:AB-1": url } }), NOW);
+check("a ticket's key in the detail opens its page", true,
+  link("https://j.example/browse/AB-1").includes('<span><a href="https://j.example/browse/AB-1" target="_blank" rel="noopener">AB-1</a> To Do</span>'));
+check("only a web address becomes a link", [0, 0, 0], ["javascript:alert(1)", "", " https://x"].map((u) => count(link(u), "<a ")));
+check("a quote in an address cannot leave the attribute", 0, count(link('https://x/"onmouseover="a'), '"onmouseover'));
+const rowed = html([list([item(1, { statuses: { "jira:AB-1": "To Do" }, urls: { "jira:AB-1": "https://j.example/browse/AB-1" } })])], 1);
+check("the row stays a button with no link inside, its detail has one", [1, false],
+  [count(rowed, "<a "), /<button[^>]*>(?:(?!<\/button>).)*<a /s.test(rowed)]);
+
+const many = (statuses) => Object.fromEntries(statuses.map((s, n) => [`jira:AB-${n + 1}`, s]));
+const rowOf = (statuses) => /<span class="tdmeta">.*?<\/button>/s.exec(html([list([item(1, { statuses })])], 1))[0];
+const four = many(["QA", "QA", "Review", "QA"]);
+check("a row with more than three tickets counts them by status", [true, true, false],
+  [rowOf(four).includes("<span>QA × 3</span>"), rowOf(four).includes("<span>Review × 1</span>"), rowOf(four).includes("AB-1")]);
+check("a row with three tickets still names each", true, rowOf(many(["QA", "QA", "QA"])).includes("<span>AB-3 QA</span>"));
+check("the detail names every ticket however many", [4, false],
+  [count(todoDetailHtml(item(1, { statuses: four }), NOW), "<span>AB-"), todoDetailHtml(item(1, { statuses: four }), NOW).includes("×")]);
+check("what is not a ticket is never counted", true, rowOf({ ...four, "chore:x": "due" }).includes("<span>雜事 due</span>"));
+check("the side column stays between its floor and what leaves the cards room", [256, 500, 803, 256],
+  [[10, 1200], [500, 1200], [5000, 1200], [500, 500]].map(([px, whole]) => todoSide(px, whole)));
+
+const held = (number, statuses) => item(number, { group: "wait", statuses: Object.fromEntries(statuses.map((s, n) => [`jira:W${number}-${n}`, s])) });
+const waiting = [list([held(1, ["4. DEV QA"]), held(2, ["In Review"]), held(3, ["-1. Design To Do", "3. In Review"]), held(4, []), held(5, ["Odd"])])];
+const tabs = (text) => [...text.matchAll(/class="tdf" data-filter="([^"]*)" aria-pressed="(\w+)">[^<]*<b>(\d+)</g)].map((m) => `${m[1]} ${m[3]}${m[2] === "true" ? "*" : ""}`);
+const filtered = (chosen, filters) => todoListHtml(waiting, null, new Set(), NOW, filters, chosen);
+const numbers = (text) => [...text.matchAll(/class="tditem" data-number="(\d+)"/g)].map((m) => Number(m[1])).sort();
+check("the waiting group offers a chip per kind, counted", ["全部 5*", "測試驗收 1", "審查中 2", "未開工 1", "其他 2"], tabs(filtered()));
+check("a chosen chip shows only its kind, and the group still tells its total", [[2, 3], true],
+  [numbers(filtered("審查中")), filtered("審查中").includes("<span>在等</span><span>5</span>")]);
+check("what no list names falls under the rest", [4, 5], numbers(filtered("其他")));
+check("a chosen kind with nothing left falls back to all", [1, 2, 3, 4, 5], numbers(filtered("沒這類")));
+check("the detail follows what is on show", [4, 5], todoShown(waiting, NOW, undefined, "其他").map((i) => i.number).sort());
+check("one kind alone draws no chips", [], tabs(html([list([held(1, ["4. DEV QA"]), held(2, ["Staging"])])])));
+const own = todoWaitFilters([{ label: "等我", statuses: ["odd"] }]);
+check("the machine's own settings replace the kinds, whatever the case or number", [["全部 5*", "等我 1", "其他 4"], ["等我"]],
+  [tabs(filtered("全部", own)), todoKinds(held(9, ["7. ODD"]), own)]);
+check("settings not of the shape are refused", [null, null, null, null],
+  [{}, [{ label: "x" }], [{ label: "全部", statuses: [] }], [{ label: 1, statuses: [] }]].map(todoWaitFilters));
+check("an empty or repeated label is refused", [null, null],
+  [[{ label: "", statuses: [] }], [{ label: "a", statuses: [] }, { label: "a", statuses: [] }]].map(todoWaitFilters));
+check("a label from the file is escaped", [false, true], ((t) => [t.includes("<i>"), t.includes("&lt;i&gt;")])(filtered("全部", [{ label: "<i>", statuses: ["DEV QA"] }])));
+check("a refused file is told", true, todoListHtml(waiting, null, new Set(), NOW, undefined, undefined, true).includes("wait-filters.json 格式不對"));
 
 const teams = (held) => html([list([]), list([], { category: "work", teams: held })]);
 check("when Teams was read, and what was not", [true, true, false],
