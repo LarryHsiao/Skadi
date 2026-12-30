@@ -100,7 +100,7 @@ If a step turns out heavier than its gauge billed — reach widens, depth deepen
 
 The loop closes only when the verification produces what the plan called for. Do not bend the verification to fit the slip — return to the code.
 
-**Verification must be fresh.** When the time comes to report the task done, run the verification once more in the current turn — prior runs do not count. A passing test from three messages ago, a build that succeeded before the last edit, a Compliance Review fix applied after the last green run: none of these prove the *current* state of the tree. The evidence the user reads must come from the same turn as the claim it backs; a claim without a same-turn run is a guess wearing the clothes of a fact. The end-of-task gates run in order: Compliance Review first, then its fixes, then this fresh verification — the last gate before "done". A medium or heavy task's closing report is laid out in *Done Block* below.
+**Verification must be fresh.** When the time comes to report the task done, run the verification once more in the current turn — prior runs do not count. A passing test from three messages ago, a build that succeeded before the last edit, a Compliance Review fix applied after the last green run: none of these prove the *current* state of the tree. The evidence the user reads must come from the same turn as the claim it backs; a claim without a same-turn run is a guess wearing the clothes of a fact. The end-of-task gates run in order: Compliance Review first, then its fixes (and the second review, when a Blocker earned one), then this fresh verification — the last gate before "done". A medium or heavy task's closing report is laid out in *Done Block* below.
 
 **Analysis and tests have named moments.** The project's static analysis — `flutter analyze`, `tsc`, `eslint`, `cargo clippy` — closes **each step**: a step is not finished until it reads clean. The full test suite runs once, at the **end-of-task fresh verification**, carrying the project's own mandated flags (a vitallink-ca-style `--exclude-tags golden,golden_jp`, and their like). Neither belongs in a `PostToolUse` hook: a check firing after every edit bills its cost per edit rather than per step, and one that pipes its output away reports nothing to anyone. Run both as your own Bash call, unpiped or `set -o pipefail`-prefixed, so the exit status is yours to read.
 
@@ -130,7 +130,13 @@ For tasks whose gauge reads **heavy** — broad reach, deep thought, or hard to 
 
 The review reads, it does not write. When the harness offers a dedicated code-review subagent, reach for that; otherwise spawn `general-purpose` with explicit read-only instructions.
 
-Surface findings in the end-of-task summary alongside what was completed. Treat each item as a known debt, not a silent flaw: fix it before reporting done, or name it plainly as a knowing exception with a one-line why.
+Surface findings in the end-of-task summary alongside what was completed. Treat each item as a known debt, not a silent flaw: fix it before reporting done, or name it plainly as a knowing exception with a one-line why. A Blocker takes no knowing exception from the session; it goes through the round below.
+
+**A Blocker earns one mend and one second review.** Brief the reviewer to grade each finding `Blocker` (wrong behaviour, a planned item missing, work outside the plan or its non-goals, data or security at stake), `minor` or `nit`, and to file `FAIL` only when a Blocker stands. On a `PASS`, settle the smaller findings as above; no second review is owed. On a `FAIL`, from the end-of-task review or a heavy task's per-step audit:
+
+1. Fix the Blockers once, then re-run the static analysis and the tests. If they cannot be made green, stop as on a second `FAIL`; do not send a red tree to review.
+2. Dispatch a fresh reviewer over the whole cumulative diff, with the same brief plus the first review's Blockers. If you hold a Blocker to be false, leave the code and hand the reviewer your evidence; the reviewer decides.
+3. `PASS`: carry on, to the fresh verification (step 1's run serves as it when nothing changed since) or, mid-task, to the next step. `FAIL`: stop. Do not mend or review a third time, and do not report done, commit, or push. Name each standing Blocker with its `file:line`, close on `Compliance Review: FAIL`, and hand the decision to the user.
 
 End the end-of-task summary with a literal line: `Compliance Review: PASS` or `Compliance Review: FAIL` — so the pulse can detect it reliably instead of guessing at prose.
 
@@ -167,9 +173,9 @@ n/a: <conditional rows that did not apply, each with a one-line reason>
 | Acceptance line with same-turn evidence | ✅ |
 | Acceptance line without evidence | ⬜ |
 | Acceptance line that cannot be met until something outside the session changes | 🚫, and what is needed |
-| Review `PASS`, `SKIPPED` (a reasoned waiver), or `FAIL` whose findings were all fixed or named as knowing exceptions | ✅ |
-| Review `FAIL` with findings still open | ⬜ |
-| Review not run because the dispatch was refused | 🚫, with no verdict line, and ask for the restriction to be lifted |
+| Last review `PASS`, its findings fixed or named as knowing exceptions, or `SKIPPED` (a reasoned waiver) | ✅ |
+| Second review `FAIL`, or a first `FAIL` whose mend left the checks red | 🚫, naming the standing Blockers and the decision needed |
+| Review, or an owed second review, not run because the dispatch was refused | 🚫, with no verdict line, and ask for the restriction to be lifted |
 | Tests skipped, or not named, in the verification run | ⬜ on the fresh-verification row, naming them — a skipped test proves nothing; an Acceptance line stays ✅ when its own evidence ran, and drops to ⬜ when its only evidence was a skipped test |
 | Conditional check that applied but was not run | ⬜, naming why — never the `n/a` line |
 | Worklog sent | ✅ |

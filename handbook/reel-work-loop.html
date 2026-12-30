@@ -368,9 +368,9 @@
       title: { zh: '合規審查 · Compliance Review', en: 'Review · Compliance Review' },
       lines: {
         zh: ['另派一個唯讀 agent 讀整份 diff：先查規格（多做、少做都算），再查品質（style guide、專案慣例）。',
-             '最後一行由審查者自己寫下：Compliance Review: PASS／FAIL。每個發現都要修掉，或明說為何保留。'],
+             '最後一行由審查者自己寫下：Compliance Review: PASS／FAIL。嚴重問題修一次、再審一次，還沒過就交給你；小問題修掉或說明。'],
         en: ['A separate read-only agent reads the whole diff: spec first (anything extra or missing), then quality (style guides, conventions).',
-             'The reviewer writes the last line itself — Compliance Review: PASS or FAIL. Every finding is fixed or named as a knowing exception.'] } },
+             'The reviewer files PASS or FAIL itself. A Blocker gets one fix and one re-review, then you if it stands; the rest is fixed or explained.'] } },
     { id: 'verify', dur: 4.5, badge: '7', label: { zh: '新鮮驗證', en: 'Verify' },
       title: { zh: '新鮮驗證 · Fresh Verification', en: 'Verify · Fresh Verification' },
       lines: {
