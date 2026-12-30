@@ -192,4 +192,4 @@ It adds nothing new: a pull request or ticket opened since comes in with the nex
 | `~/.skadi/ulmo/next-number` | the next free number |
 | `~/.skadi/profiles/<profile>/ulmo-scope.md` | the answer to the scope question |
 
-Written for macOS, Linux and Windows; run so far on Linux only. GitLab and Jira have only been run against recorded answers, and Teams against made-up readings: whether a chat message shows its mentions and reactions is not yet known. A repo cloned through an SSH host alias (`git@github-work:…`) is not matched to its pull requests: branch and pull request stand as two pieces of evidence, and the owner and the worklog decide the category.
+Written for macOS, Linux and Windows; run so far on Linux and macOS. `gh`, Jira and Teams have been run for real on macOS. GitLab merge requests have only been run against recorded answers, and whether a chat message shows its mentions and reactions is not yet known. A repo cloned through an SSH host alias (`git@github-work:…`) is not matched to its pull requests: branch and pull request stand as two pieces of evidence, and the owner and the worklog decide the category.
