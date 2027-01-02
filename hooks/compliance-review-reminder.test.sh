@@ -77,6 +77,18 @@ PY
 )
 check "reminder asks the reviewer to end its own report with the verdict" "$expected_filed" "$actual_filed"
 
+# ── 3c · every finding says how it would be fixed ──
+# A finding without a route leaves the user to choose between fixing and
+# skipping with no idea what the fix is.
+expected_fix="yes"
+actual_fix=$(python3 - "$hook_out" <<'PY'
+import json, sys
+ctx = json.load(open(sys.argv[1], encoding="utf-8"))["hookSpecificOutput"]["additionalContext"]
+print("yes" if "give every finding a 'Fix:' line" in ctx else "no")
+PY
+)
+check "reminder asks for a Fix line on every finding" "$expected_fix" "$actual_fix"
+
 # ── 4 · the two earlier conditional checks the observed miss involved ──
 expected_checks="sibling:yes manwe:yes"
 actual_checks=$(python3 - "$hook_out" <<'PY'

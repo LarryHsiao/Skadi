@@ -132,7 +132,7 @@ The review reads, it does not write. When the harness offers a dedicated code-re
 
 Surface findings in the end-of-task summary alongside what was completed. Treat each item as a known debt, not a silent flaw: fix it before reporting done, or name it plainly as a knowing exception with a one-line why. A Blocker takes no knowing exception from the session; it goes through the round below.
 
-**A Blocker earns one mend and one second review.** Brief the reviewer to grade each finding `Blocker` (wrong behaviour, a planned item missing, work outside the plan or its non-goals, data or security at stake), `minor` or `nit`, and to file `FAIL` only when a Blocker stands. On a `PASS`, settle the smaller findings as above; no second review is owed. On a `FAIL`, from the end-of-task review or a heavy task's per-step audit:
+**A Blocker earns one mend and one second review.** Brief the reviewer to grade each finding `Blocker` (wrong behaviour, a planned item missing, work outside the plan or its non-goals, data or security at stake), `minor` or `nit`, to give every finding a `Fix:` line whatever its grade (where to change and how, or what is unknown), and to file `FAIL` only when a Blocker stands. On a `PASS`, settle the smaller findings as above; no second review is owed. On a `FAIL`, from the end-of-task review or a heavy task's per-step audit:
 
 1. Fix the Blockers once, then re-run the static analysis and the tests. If they cannot be made green, stop as on a second `FAIL`; do not send a red tree to review.
 2. Dispatch a fresh reviewer over the whole cumulative diff, with the same brief plus the first review's Blockers. If you hold a Blocker to be false, leave the code and hand the reviewer your evidence; the reviewer decides.
@@ -192,16 +192,20 @@ Bad: `✅ Tests pass` — no command, no result, and possibly from an earlier tu
 
 ## Open Findings
 
-Applies when a turn fixes or skips some of a list of review findings — from a review skill, `/code-review`, a Compliance Review, or pasted by the user. End that reply, unasked, with what is left:
+Applies when a turn fixes, skips or leaves open any of a list of review findings — from a review skill, `/code-review`, a Compliance Review, or pasted by the user. A turn that only renders a review is exempt: its own list stands. Otherwise end the reply, unasked, with what is left:
 
 ```
 Review findings: ✅ 1 fixed · 1 skipped · ⬜ 2 open (of 4)
 ⬜ #2 [Blocker] login.dart:42 — null user throws
+   Fix: return early when `user` is null
 ⬜ #4 [Nit] cart.dart:7 — unused import
+   Fix: delete line 7
 Skipped #3 — <the user's reason, or "user's word">
+   Fix: <the review's route>
 ```
 
-- **Print every open and skipped finding**, one line each, never "and 4 more". The three counts sum to the total.
+- **Print every open and skipped finding**, one line each plus its `Fix:` line, never "and 4 more". The three counts sum to the total.
+- **`Fix:` carries the review's own route**, shortened if long. Where the review named none, write `Fix: not given in the review`; never invent one.
 - **Keep the original review's numbers**, so "fix 2 and 4" keeps its meaning. Number an unnumbered list once, in its own order. When two lists stand open, name each one's source.
 - **Fixed means its check ran and passed after the edit.** Unchecked or failed stays ⬜ with the reason; reopen a finding when a later edit breaks its fix.
 - **Skipped only on the user's word.** A finding the session judges not worth fixing — a Compliance Review's knowing exception included — stays ⬜ here with that reason beside it until the user decides; it may still close the review's own row in the `Done` block.
