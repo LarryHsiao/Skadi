@@ -83,6 +83,17 @@ check "the stale reason names the sha and the branch" "$expected" "$(run read "$
 expected="sha: $(git -C "$REPO" rev-parse HEAD)"
 check "an empty To pass list still records the verdict" "$expected" "$(run read "$REPO")"
 
+# Nested lines under a row, `Worth:` included, come back unchanged.
+NESTED='### Nice to have
+- `lib/a.dart:3` — no retry cap
+  - Fix: cap at 3, as `lib/b.dart:40` does
+  - Worth: 現在修 — 斷線時會遇到，頻率未知；改 1 檔'
+printf '%s\n' "$NESTED" | run save "$REPO" >/dev/null
+expected="sha: $(git -C "$REPO" rev-parse HEAD)
+$NESTED"
+check "a row's nested Fix and Worth lines read back unchanged" "$expected" "$(run read "$REPO")"
+: | run save "$REPO" >/dev/null
+
 # Other spellings of the same remote.
 expected="sha: $(git -C "$REPO" rev-parse HEAD)"
 git -C "$REPO" remote set-url origin https://github.com/Owner/App.git/
