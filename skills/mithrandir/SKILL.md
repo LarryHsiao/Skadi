@@ -78,8 +78,8 @@ The "forge-write default" applies to both the `comment` and `bless` verbs — an
 
 **Plain-mode prose.** Read `~/.claude/docs/style/external-voice.md` before rendering in plain mode and follow it. Applied to this skill:
 
-- **Language.** The evidence clauses, `To pass` rows, `Fix:` routes and closing paragraph follow the PR/MR's language (rule 1 of that doc). Headings, axis names, tier labels, the action label and the `Fix:` marker stay in English: `/narvi`, `/celebrimbor` and `/sirion` parse them.
-- **Strength by severity.** A `Blocker` row states the flaw and why it blocks. A `Nice to have` route is phrased as an offer ("could ...", 「可以考慮……」). A `Nit` row needs no "Nit:" prefix (the `### Nit` heading already says it); its route reads as optional ("optional: ...", 「不改也可以」). A row whose flaw depends on intent the diff does not show puts the question in the problem clause, and its `Fix:` names the change to make if the answer is no. All of this stays inside the existing word bounds.
+- **Language.** The evidence clauses, `To pass` rows, `Fix:` routes and closing paragraph follow the PR/MR's language (rule 1 of that doc). Headings, axis names, tier labels, the action label and the `Fix:` marker stay in English: `/narvi`, `/celebrimbor` and `/sirion` parse them. The `Worth:` marker stays in English beside `Fix:`; the advice and reason after it follow the PR/MR's language.
+- **Strength by severity.** A `Blocker` row states the flaw and why it blocks. A `Nice to have` route is phrased as an offer ("could ...", 「可以考慮……」). A `Nit` row needs no "Nit:" prefix (the `### Nit` heading already says it); its route reads as optional ("optional: ...", 「不改也可以」). A row whose flaw depends on intent the diff does not show puts the question in the problem clause, and its `Fix:` names the change to make if the answer is no. This wording applies to the problem clause and `Fix:`; `Worth:` states its advice plainly at any grade. All of this stays inside the existing word bounds.
 - **Reason in every row.** Each problem clause carries its "because": the input that triggers it, the line that shows it, or the cost it adds.
 - **Closing paragraph.** Its first sentence is the verdict. No thanks, no sign-off.
 
@@ -102,7 +102,7 @@ The default weighing reads the whole diff in one pass and renders one holistic v
 After the diff is captured (branch step 3, read step 3):
 
 1. **Partition** the captured diff into its changed files. Keep hand-written source; drop generated and low-signal files — `*.g.dart`, `*.freezed.dart`, anything under a `generated/` path, `messages_*.dart`, lockfiles, and other build output. If nothing hand-written remains, fall back to the holistic weigh (step 4) and note it in the brief.
-2. **Fan out.** Dispatch one read-only subagent per kept file, in parallel, as `general-purpose`. **Every Agent call in this fan-out MUST carry `model: opus` — pass it explicitly on each call. Omit it and the subagent silently inherits the parent session's model, under-powering the whole review; the slip stays invisible unless someone asks which model ran. Before dispatching, check the model field on every call in the loop.** Cap the concurrent count to a sane handful and queue the rest. Hand each agent **only its own file's hunks**, the per-symbol close-pass patterns (step 4's close pass), and the axis definitions. One exception: where a kept file has a paired test file in the diff — the same basename under the stack's test convention (`foo_test.dart`, `foo.test.ts`, `test_foo.py`, `FooTests.swift`) or a test in the diff that imports it — also hand that test file's hunks to the same agent as read-only context, so it can check the test against the source. That agent raises only Test coverage findings from it, anchored at the source file's line; the test file is still weighed on its own only if partition step 1 kept it. Also hand every agent the PR title and description and the commit messages, where they exist, as read-only context for *The claimed fix*. Brief it to read that one file as if it were the whole review: name every symbol the change adds or alters, hunt the high-signal patterns, and return per-file findings — each with a `path:line`, a one-line description, the expected fix route (where, how, and the check, per the `## To pass` row shape), a severity (Blocker / Nice to have / Nit), and the axis it wounds (one of the thirteen axis names above). Each agent also returns every note a close-pass pattern or an axis definition tells it to leave about code it could not read, search or verify (*"server not read"*, *"mock unverified against server"*, *"call sites not visible"*), tagged with the axis the instruction names or sits under, or Correctness when there is none, even when it raises no finding for that file. No per-file verdict — the tier is aggregated once across all files' findings, never declared per file. The agent reads only; it does not edit, commit, or post.
+2. **Fan out.** Dispatch one read-only subagent per kept file, in parallel, as `general-purpose`. **Every Agent call in this fan-out MUST carry `model: opus` — pass it explicitly on each call. Omit it and the subagent silently inherits the parent session's model, under-powering the whole review; the slip stays invisible unless someone asks which model ran. Before dispatching, check the model field on every call in the loop.** Cap the concurrent count to a sane handful and queue the rest. Hand each agent **only its own file's hunks**, the per-symbol close-pass patterns (step 4's close pass), and the axis definitions. One exception: where a kept file has a paired test file in the diff — the same basename under the stack's test convention (`foo_test.dart`, `foo.test.ts`, `test_foo.py`, `FooTests.swift`) or a test in the diff that imports it — also hand that test file's hunks to the same agent as read-only context, so it can check the test against the source. That agent raises only Test coverage findings from it, anchored at the source file's line; the test file is still weighed on its own only if partition step 1 kept it. Also hand every agent the PR title and description and the commit messages, where they exist, as read-only context for *The claimed fix*. Brief it to read that one file as if it were the whole review: name every symbol the change adds or alters, hunt the high-signal patterns, and return per-file findings — each with a `path:line`, a one-line description, the expected fix route (where, how, and the check, per the `## To pass` row shape), a `Worth:` line where the *To pass section*'s `Worth:` rules call for one (hand the agent those rules verbatim), a severity (Blocker / Nice to have / Nit), and the axis it wounds (one of the thirteen axis names above). Each agent also returns every note a close-pass pattern or an axis definition tells it to leave about code it could not read, search or verify (*"server not read"*, *"mock unverified against server"*, *"call sites not visible"*), tagged with the axis the instruction names or sits under, or Correctness when there is none, even when it raises no finding for that file. No per-file verdict — the tier is aggregated once across all files' findings, never declared per file. The agent reads only; it does not edit, commit, or post.
 3. **Aggregate.** Collect every agent's findings. Fold each, by its tagged axis, into that axis's verdict — a Blocker in any file pulls its axis to `off`, a Nice-to-have to `wavering` — and into the `## To pass` section, grouped by severity across all files. Carry each returned note to the end of its axis's evidence clause, once however many files raised it, and keep it there even when Verify mode later rewrites the clause; the clause's word limit never drops a note, so trim the rest of the clause instead. A note alone does not change a tier. The overall tier aggregates as before: the highest concern among the rendered axes.
 
 ### Render delta
@@ -142,7 +142,7 @@ After the axes are weighed (holistic step 4, or Deep mode's aggregation step 3):
 3. **Count the votes — but not all in one tally.** The two questions are different, and a vote on one is no evidence about the other.
 
    - **Existence.** A candidate is dropped only when **both** the mechanism and the context lens return `REFUTED`. One of the two dissenting is not enough: the finding stands, and it stands *marked as contested*.
-   - **Grade.** The severity lens never drops anything. Its `REFUTED` lowers the finding one step — `Blocker` → `Nice to have` → `Nit` for a `## To pass` row, `off` → `wavering` for an axis tier — and the finding stands at the lower grade, its `Fix:` line re-trimmed to that grade's bound.
+   - **Grade.** The severity lens never drops anything. Its `REFUTED` lowers the finding one step — `Blocker` → `Nice to have` → `Nit` for a `## To pass` row, `off` → `wavering` for an axis tier — and the finding stands at the lower grade, its `Fix:` line re-trimmed to that grade's bound and its `Worth:` line added, kept or removed by the lower grade's rule (see *To pass section*).
 
    Refusing to pool these is the whole reason the lenses are named. A severity reviewer saying *"real, but this is a Nit"* is agreeing the flaw exists; counting that as half of a drop would let one true objection and one taste objection erase a defect between them.
 
@@ -268,7 +268,7 @@ After the render, save the rendered `## To pass` section — the reconciled one 
 
 ```bash
 ~/.claude/hooks/mithrandir-verdict.sh save <repo-path> <<'EOF'
-<the `## To pass` section as rendered, every row with its `path:line` and its nested `Fix:` line; empty when the section was omitted>
+<the `## To pass` section as rendered, every row with its `path:line` and its nested `Fix:` and `Worth:` lines; empty when the section was omitted>
 EOF
 ```
 
@@ -452,10 +452,12 @@ Render in this order, in plain markdown. The title line and closing paragraph fo
 ### Nice to have     ← omit subsection if empty
 - `<file or path>` — <the problem ≤ 50 words>
   - Fix: <expected route ≤ 30 words>
+  - Worth: <fix now | separate ticket | can skip> — <cost of leaving it; cost of fixing it, ≤ 30 words>
 
 ### Nit              ← omit subsection if empty
 - `<file or path>` — <the problem ≤ 50 words>
   - Fix: <expected route, one clause>
+  - Worth: <as above>     ← only when the fix touches more than one file or an interface others use
 
 ## Verdict <gauge>  <overall-tier>
 
@@ -496,7 +498,7 @@ The justification clause is ≤ 15 words and aligns with the chief concern named
 - `### Nice to have` — worth doing; does not block merge. The work can land without these, but they round its edges.
 - `### Nit` — minor, stylistic, or follow-up bookkeeping. Optional even by suggestion.
 
-Each row is one bullet leading with a backticked file path (with line span where useful), naming the problem in ≤ 50 words, followed by a nested `Fix:` line naming the expected route. A row that names only the problem leaves the author to work out the remedy, so every row, whatever its severity, carries both. Both parts are written in the active tone's register and stay in the one bullet, so a reader that takes a row as a unit — `/narvi`, `/celebrimbor`, `/sirion`, the saved list — still takes the pair together.
+Each row is one bullet leading with a backticked file path (with line span where useful), naming the problem in ≤ 50 words, followed by a nested `Fix:` line naming the expected route. A row that names only the problem leaves the author to work out the remedy, so every row, whatever its severity, carries both. Some rows add a `Worth:` line, described below. All parts are written in the active tone's register and stay in the one bullet, so a reader that takes a row as a unit — `/narvi`, `/celebrimbor`, `/sirion`, the saved list — still takes them together.
 
 The `Fix:` line states three things, in whatever order reads best:
 
@@ -509,6 +511,23 @@ Bounds: the route is ≤ 30 words for a `Blocker` or `Nice to have`, one clause 
 Where the fix is a judgment the author owes — a design choice with more than one defensible answer — the route names the options and the one preferred, rather than picking silently: *"Fix: either guard at the call site or make the field non-null; prefer the guard, as `x.dart:40` does."* Where the route is not known — the flaw is clear but the remedy needs context the diff does not carry — say so plainly: *"Fix: unclear from the diff; needs the owner of `sync.dart` to say whether retries are idempotent."* A guessed route is worse than an admitted gap.
 
 A row marked *"pre-existing, separate ticket"* carries a `Fix:` line too, naming the route the ticket would take.
+
+The `Worth:` line says whether the fix pays for itself. Severity grades how bad the flaw is, not what mending it costs. Which rows carry one:
+
+- **`Blocker`** — never; it is mended regardless.
+- **`Nice to have`** — every row.
+- **`Nit`** — only when the fix touches more than one file, or changes an interface others use (a public method's name, a parameter). Any other `Nit` omits it.
+
+The line opens with one of three pieces of advice, then gives the reason in ≤ 30 words (≤ 60 characters in Chinese):
+
+- **The advice** — `fix now`, `separate ticket` or `can skip` (現在修／另開票／可不修). A row marked *"pre-existing, separate ticket"* that carries the line takes `separate ticket`.
+- **The cost of leaving it** — who meets the flaw, how often, and how soon it is noticed. The diff shows which path is affected, rarely how many users take it; where the frequency cannot be read from the code, write "frequency unknown" (頻率未知).
+- **The cost of fixing it** — the files touched, and what else the change reaches.
+
+Give no score or rating: a reason can be disputed, a number cannot.
+
+- Good: *"Worth: separate ticket — totals are right today, only harder to change later; 4 files plus tests."*
+- Bad: *"Worth: 7/10, high value."* — no advice, and nothing to check.
 
 If all three subsections are empty, omit `## To pass` entirely; the verdict alone carries the message.
 

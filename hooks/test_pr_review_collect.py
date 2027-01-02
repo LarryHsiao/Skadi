@@ -88,6 +88,23 @@ class Classify(unittest.TestCase):
         expected = [5, 1]
         self.assertEqual(expected, [len(v["rows"]) for v in prc.classify(r)["verdicts"]])
 
+    def test_worth_lines_add_no_rows_and_keep_severities(self):
+        with_worth = (
+            "## To pass\n\n"
+            "### Nice to have\n- `lib/a.dart` — no retry cap\n  - Fix: cap at 3\n"
+            "  - Worth: fix now — every offline user hits it; 1 file\n"
+            "- `lib/b.dart` — three similar sums\n  - Fix: extract\n"
+            "  - Worth: separate ticket — results are right today; 4 files\n\n"
+            "### Nit\n- `lib/c.dart` — vague public name\n  - Fix: rename\n"
+            "  - Worth: can skip — no behaviour change; 12 call sites\n"
+        )
+        expected = [
+            {"severity": "nice", "text": "`lib/a.dart` — no retry cap"},
+            {"severity": "nice", "text": "`lib/b.dart` — three similar sums"},
+            {"severity": "nit", "text": "`lib/c.dart` — vague public name"},
+        ]
+        self.assertEqual(expected, prc.to_pass_rows(with_worth))
+
     def test_case4_approved_summary_not_counted(self):
         expected = 0
         rec = prc.classify(raw(reviews=[review(body="LGTM 👍", state="APPROVED")]))
