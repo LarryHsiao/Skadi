@@ -86,7 +86,8 @@ change and how, or what is unknown when the route is unclear. Blocker = wrong
 behaviour, a planned item missing, work outside the plan or its non-goals,
 data or security at stake; FAIL only when one stands. The
 report's final line is the literal `Compliance Review: PASS` or
-`Compliance Review: FAIL`, colon included — the pulse's `review.verdict` reads the outcome from that exact form.
+`Compliance Review: FAIL`, colon included — the pulse's `review.verdict`
+reads the outcome from that exact form.
 Report: a one-line plain verdict first, then numbered findings, most severe
 first, then the literal closing line above.
 Max <N> findings — if more exist, say so.
