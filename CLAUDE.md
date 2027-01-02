@@ -192,7 +192,7 @@ Bad: `✅ Tests pass` — no command, no result, and possibly from an earlier tu
 
 ## Open Findings
 
-Applies when a turn fixes or skips some of a list of review findings — from a review skill, `/code-review`, a Compliance Review, or pasted by the user. End that reply, unasked, with what is left:
+Applies when a turn fixes, skips or leaves open any of a list of review findings — from a review skill, `/code-review`, a Compliance Review, or pasted by the user. A turn that only renders a review is exempt: its own list stands. Otherwise end the reply, unasked, with what is left:
 
 ```
 Review findings: ✅ 1 fixed · 1 skipped · ⬜ 2 open (of 4)
